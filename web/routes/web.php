@@ -6,6 +6,7 @@ use App\Http\Controllers\Catalog\CategoryController;
 use App\Http\Controllers\Catalog\ProductController;
 use App\Http\Controllers\Catalog\SupplierController;
 use App\Http\Controllers\Catalog\UnitController;
+use App\Http\Controllers\Inventory\StockInController;
 use App\Http\Controllers\OverviewController;
 use Illuminate\Support\Facades\Route;
 
@@ -50,9 +51,12 @@ Route::middleware('auth')->group(function (): void {
         Route::get('/kasbon', [OverviewController::class, 'modulePreview'])->defaults('module', 'kasbon')->name('kasbon');
     });
 
-    // Stock-In & AI Receipt (Days 3-4)
+    // Stock-In Manual, Excel Rust Parser, & AI Receipt (Days 3-4)
     Route::middleware('permission:inventory.stock_in')->group(function (): void {
-        Route::get('/stock-in', [OverviewController::class, 'modulePreview'])->defaults('module', 'stock-in')->name('stock-in');
+        Route::get('/stock-in', [StockInController::class, 'index'])->name('stock-in');
+        Route::post('/stock-in', [StockInController::class, 'store'])->name('stock-in.store');
+        Route::post('/stock-in/excel-preview', [StockInController::class, 'previewExcel'])->name('stock-in.excel-preview');
+        Route::get('/stock-in/excel-template', [StockInController::class, 'downloadExcelTemplate'])->name('stock-in.excel-template');
     });
 
     // Finance Macro Dashboard — STRICTLY BLOCKED (403) FOR STAFF

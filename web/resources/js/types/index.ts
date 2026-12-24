@@ -118,6 +118,93 @@ export interface RoleOption {
     name: string;
 }
 
+export interface StockReceiptItemSummary {
+    id: number;
+    product_id: number;
+    product_name: string | null;
+    product_sku: string | null;
+    unit_code: string | null;
+    qty_input: string;
+    conversion_factor: string;
+    save_conversion_as_default: boolean;
+    base_qty_added: string;
+    unit_buy_price: string;
+    line_discount: string;
+    subtotal: string;
+    net_base_buy_cost: string;
+    prev_avg_cost?: string | null;
+    new_avg_cost?: string | null;
+    prev_base_sell_price: string | null;
+    confirmed_base_sell_price: string;
+    sell_price_changed: boolean;
+    unit_sell_price_updates: Array<{
+        product_unit_id: number;
+        old: string;
+        new: string;
+    }> | null;
+}
+
+export interface StockReceiptSummary {
+    id: number;
+    receipt_number: string;
+    source_type: 'manual' | 'excel' | 'ai_receipt' | string;
+    supplier_invoice_no: string | null;
+    invoice_date: string;
+    status: string;
+    has_price_or_cost_alert: boolean;
+    total_amount: string;
+    notes: string | null;
+    committed_at: string | null;
+    supplier: { id: number; name: string } | null;
+    creator: { id: number; name: string } | null;
+    items: StockReceiptItemSummary[];
+}
+
+export interface StockMovementSummary {
+    id: number;
+    product_name: string | null;
+    unit_code: string | null;
+    movement_type: string;
+    qty_change: string;
+    balance_before: string;
+    balance_after: string;
+    unit_cost?: string;
+    notes: string | null;
+    creator_name: string | null;
+    created_at: string | null;
+}
+
+export interface ExcelMatchedRow {
+    row_number: number;
+    sku_or_barcode: string | null;
+    product_name: string;
+    unit_code: string;
+    conversion_factor: string | null;
+    qty_input: string;
+    unit_buy_price: string;
+    line_discount: string;
+    warnings: string[];
+    matched_product_id: number | null;
+    matched_product_name: string | null;
+    matched_product_unit_id: number | null;
+    matched_conversion_factor: string;
+    current_base_sell_price: string;
+}
+
+export interface ExcelPreviewResponse {
+    engine: string;
+    headers_detected: string[];
+    total_rows: number;
+    valid_rows: ExcelMatchedRow[];
+    warning_rows: ExcelMatchedRow[];
+    error_rows: Array<{
+        row_number: number;
+        raw_name: string;
+        message: string;
+    }>;
+    source_file_path: string;
+}
+
 export interface SharedPageProps {
     appName: string;
     store: StoreSummary | null;

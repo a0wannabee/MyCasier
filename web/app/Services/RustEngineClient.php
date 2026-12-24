@@ -62,4 +62,34 @@ class RustEngineClient
             ];
         }
     }
+
+    /**
+     * Send uploaded spreadsheet path to Rust sidecar (/internal/v1/excel/parse).
+     * Returns null if sidecar is unreachable so caller can fall back gracefully in local dev.
+     *
+     * @param  array<string, string>  $columnMapping
+     * @param  array<int, string>  $validUnitCodes
+     * @return array<string, mixed>|null
+     */
+    public function parseExcel(string $relativePath, array $columnMapping = [], array $validUnitCodes = []): ?array
+    {
+        try {
+            $response = $this->client()->post('/internal/v1/excel/parse', [
+                'file_path' => $relativePath,
+                'column_mapping' => $columnMapping,
+                'valid_unit_codes' => $validUnitCodes,
+            ]);
+
+            if ($response->successful()) {
+                /** @var array<string, mixed> $decoded */
+                $decoded = $response->json();
+
+                return $decoded;
+            }
+
+            return null;
+        } catch (ConnectionException) {
+            return null;
+        }
+    }
 }
