@@ -1,0 +1,851 @@
+import {
+    StockInRowPricingConfirm,
+    type StockInDraftItem,
+} from '@/Components/Inventory/StockInRowPricingConfirm';
+import { BentoCard } from '@/Components/ui/BentoCard';
+import { AppShell } from '@/Layouts/AppShell';
+import { cn, formatCost, formatQty, formatRupiah } from '@/lib/utils';
+import type {
+    ExcelPreviewResponse,
+    ProductItem,
+    RustHealthStatus,
+    SharedPageProps,
+    StockMovementSummary,
+    StockReceiptSummary,
+    SupplierItem,
+} from '@/types';
+import { Head, router, usePage } from '@inertiajs/react';
+import {
+    AlertTriangle,
+    ArrowRight,
+    CheckCircle2,
+    Download,
+    FileSpreadsheet,
+    History,
+    PackagePlus,
+    Plus,
+    Search,
+    Sparkles,
+    Upload,
+} from 'lucide-react';
+import { useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+
+interface StockInPageProps {
+    products: ProductItem[];
+    suppliers: SupplierItem[];
+    recentReceipts: StockReceiptSummary[];
+    recentMovements: StockMovementSummary[];
+    rustHealth: RustHealthStatus;
+}
+
+type StockInTab = 'manual' | 'excel' | 'history';
+
+export default function StockInPage({
+    products,
+    suppliers,
+    recentReceipts,
+    recentMovements,
+    rustHealth,
+}: StockInPageProps) {
+    const { auth } = usePage<SharedPageProps>().props;
+    const canViewCost = Boolean(auth.user?.canViewCost);
+
+    const [activeTab, setActiveTab] = useState<StockInTab>('manual');
+    const [sourceType, setSourceType] = useState<'manual' | 'excel'>('manual');
+    const [sourceFilePath, setSourceFilePath] = useState<string | null>(null);
+    const [supplierId, setSupplierId] = useState<string>(
+        suppliers[0]?.id ? String(suppliers[0].id) : '',
+    );
+    const [supplierInvoiceNo, setSupplierInvoiceNo] = useState('');
+    const [invoiceDate, setInvoiceDate] = useState(() => new Date().toISOString().slice(0, 10));
+    const [notes, setNotes] = useState('');
+    const [productSearch, setProductSearch] = useState('');
+
+    const [draftItems, setDraftItems] = useState<StockInDraftItem[]>([]);
+    const [submitting, setSubmitting] = useState(false);
+    const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
+
+    // Excel Upload & Preview state
+    const [excelLoading, setExcelLoading] = useState(false);
+    const [excelError, setExcelError] = useState<string | null>(null);
+    const [excelPreview, setExcelPreview] = useState<ExcelPreviewResponse | null>(null);
+    const [columnMapping, setColumnMapping] = useState({
+        sku_or_barcode: 'sku',
+        product_name: 'nama_barang',
+        unit_code: 'satuan',
+        conversion_factor: 'isi_kemasan',
+        qty_input: 'qty',
+        unit_buy_price: 'harga_beli',
+        line_discount: 'diskon',
+    });
+
+    const productsById = useMemo(() => {
+        const map = new Map<number, ProductItem>();
+        products.forEach((p) => map.set(p.id, p));
+        return map;
+    }, [products]);
+
+    const filteredProducts = useMemo(() => {
+        const q = productSearch.trim().toLowerCase();
+        if (!q) {
+            return products.slice(0, 8);
+        }
+        return products
+            .filter(
+                (p) =>
+                    p.name.toLowerCase().includes(q) ||
+                    p.sku.toLowerCase().includes(q) ||
+                    p.units.some((u) => u.barcode?.toLowerCase().includes(q)),
+            )
+            .slice(0, 10);
+    }, [products, productSearch]);
+
+    const addProductToDraft = (product: ProductItem) => {
+        const defaultBuyUnit =
+            product.units.find((u) => !u.is_base) ??
+            product.units.find((u) => u.is_base) ??
+            product.units[0];
+        const baseUnit = product.units.find((u) => u.is_base) ?? product.units[0];
+
+        if (!defaultBuyUnit || !baseUnit) {
+            return;
+        }
+
+        const newItem: StockInDraftItem = {
+            localKey: `${product.id}-${Date.now()}-${Math.random()}`,
+            product_id: product.id,
+            product_unit_id: defaultBuyUnit.id ?? 0,
+            qty_input: '1',
+            conversion_factor: defaultBuyUnit.is_base
+                ? '1'
+                : String(Number(defaultBuyUnit.conversion_factor)),
+            save_conversion_as_default: false,
+            unit_buy_price: '',
+            line_discount: '0',
+            confirmed_base_sell_price: String(Number(baseUnit.sell_price)),
+            confirmed_packaging_sell_price: String(Number(defaultBuyUnit.sell_price)),
+        };
+
+        setDraftItems((prev) => [...prev, newItem]);
+        setProductSearch('');
+    };
+
+    const updateDraftItem = (localKey: string, patch: Partial<StockInDraftItem>) => {
+        setDraftItems((prev) =>
+            prev.map((row) => (row.localKey === localKey ? { ...row, ...patch } : row)),
+        );
+    };
+
+    const removeDraftItem = (localKey: string) => {
+        setDraftItems((prev) => prev.filter((row) => row.localKey !== localKey));
+    };
+
+    const totalDraftAmount = useMemo(() => {
+        return draftItems.reduce((acc, row) => {
+            const qty = Number(row.qty_input) || 0;
+            const buy = Number(row.unit_buy_price) || 0;
+            const disc = Number(row.line_discount) || 0;
+            return acc + Math.max(0, qty * buy - disc);
+        }, 0);
+    }, [draftItems]);
+
+    const handleSubmitStockIn = (e: FormEvent) => {
+        e.preventDefault();
+        if (draftItems.length === 0 || submitting) {
+            return;
+        }
+
+        setSubmitting(true);
+        setServerErrors({});
+
+        const payloadItems = draftItems.map((row) => {
+            const product = productsById.get(row.product_id);
+            const selectedUnit = product?.units.find((u) => u.id === row.product_unit_id);
+            const isPackaging = Boolean(selectedUnit && !selectedUnit.is_base);
+            const convChanged =
+                isPackaging &&
+                Math.abs(Number(row.conversion_factor) - Number(selectedUnit?.conversion_factor ?? 1)) >
+                    0.0001;
+
+            const unitSellPriceUpdates =
+                row.save_conversion_as_default && convChanged && selectedUnit?.id
+                    ? [
+                          {
+                              product_unit_id: selectedUnit.id,
+                              new: row.confirmed_packaging_sell_price,
+                          },
+                      ]
+                    : [];
+
+            return {
+                product_id: row.product_id,
+                product_unit_id: row.product_unit_id,
+                qty_input: row.qty_input,
+                conversion_factor: isPackaging ? row.conversion_factor : '1',
+                save_conversion_as_default: row.save_conversion_as_default,
+                unit_buy_price: row.unit_buy_price,
+                line_discount: row.line_discount || '0',
+                confirmed_base_sell_price: row.confirmed_base_sell_price,
+                unit_sell_price_updates: unitSellPriceUpdates,
+            };
+        });
+
+        router.post(
+            '/stock-in',
+            {
+                source_type: sourceType,
+                supplier_id: supplierId ? Number(supplierId) : null,
+                supplier_invoice_no: supplierInvoiceNo || null,
+                invoice_date: invoiceDate,
+                notes: notes || null,
+                source_file_path: sourceFilePath,
+                items: payloadItems,
+            },
+            {
+                onSuccess: () => {
+                    setDraftItems([]);
+                    setSupplierInvoiceNo('');
+                    setNotes('');
+                    setSourceType('manual');
+                    setSourceFilePath(null);
+                    setExcelPreview(null);
+                    setActiveTab('history');
+                },
+                onError: (errors) => {
+                    setServerErrors(errors);
+                },
+                onFinish: () => setSubmitting(false),
+            },
+        );
+    };
+
+    const handleExcelUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (!file) {
+            return;
+        }
+
+        setExcelLoading(true);
+        setExcelError(null);
+
+        try {
+            const csrfToken =
+                document
+                    .querySelector('meta[name="csrf-token"]')
+                    ?.getAttribute('content') ?? '';
+            const formData = new FormData();
+            formData.append('file', file);
+            formData.append('column_mapping', JSON.stringify(columnMapping));
+
+            const response = await fetch('/stock-in/excel-preview', {
+                method: 'POST',
+                headers: {
+                    Accept: 'application/json',
+                    'X-CSRF-TOKEN': csrfToken,
+                },
+                body: formData,
+            });
+
+            const json = (await response.json()) as ExcelPreviewResponse & {
+                message?: string;
+            };
+
+            if (!response.ok) {
+                setExcelError(json.message ?? 'Gagal memproses file Excel/CSV.');
+                return;
+            }
+
+            setExcelPreview(json);
+        } catch {
+            setExcelError('Gagal mengirim file ke server.');
+        } finally {
+            setExcelLoading(false);
+            e.target.value = '';
+        }
+    };
+
+    const loadExcelMatchesToManualReview = () => {
+        if (!excelPreview) {
+            return;
+        }
+
+        const allCandidateRows = [...excelPreview.valid_rows, ...excelPreview.warning_rows];
+        const loaded: StockInDraftItem[] = [];
+
+        for (const row of allCandidateRows) {
+            if (!row.matched_product_id || !row.matched_product_unit_id) {
+                continue;
+            }
+            const product = productsById.get(row.matched_product_id);
+            const selectedUnit = product?.units.find(
+                (u) => u.id === row.matched_product_unit_id,
+            );
+
+            loaded.push({
+                localKey: `excel-${row.row_number}-${Date.now()}`,
+                product_id: row.matched_product_id,
+                product_unit_id: row.matched_product_unit_id,
+                qty_input: row.qty_input,
+                conversion_factor: row.matched_conversion_factor || '1',
+                save_conversion_as_default: false,
+                unit_buy_price: row.unit_buy_price,
+                line_discount: row.line_discount || '0',
+                confirmed_base_sell_price: row.current_base_sell_price || '0',
+                confirmed_packaging_sell_price: String(Number(selectedUnit?.sell_price ?? 0)),
+            });
+        }
+
+        if (loaded.length > 0) {
+            setDraftItems(loaded);
+            setSourceType('excel');
+            setSourceFilePath(excelPreview.source_file_path);
+            setActiveTab('manual');
+        }
+    };
+
+    return (
+        <AppShell>
+            <Head title="Stok Masuk" />
+
+            {/* Page Header */}
+            <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                    <h1 className="text-[28px] font-medium tracking-[-0.03em] text-foreground md:text-[32px]">
+                        Stok Masuk & Harga Jual
+                    </h1>
+                    <p className="mt-0.5 text-sm text-muted-foreground">
+                        Input stok manual atau Excel/CSV, konfirmasi isi per dus/pack, dan
+                        konfirmasi harga jual langsung aktif di kasir.
+                    </p>
+                </div>
+
+                <div className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3.5 py-2 text-xs font-medium text-muted-foreground">
+                    <span
+                        className={cn(
+                            'h-2 w-2 rounded-full',
+                            rustHealth.online ? 'bg-emerald-500' : 'bg-amber-400',
+                        )}
+                    />
+                    <span>
+                        Rust Excel Engine:{' '}
+                        <strong className="text-foreground">
+                            {rustHealth.online ? 'Online (:8081)' : 'Fallback Lokal'}
+                        </strong>
+                    </span>
+                </div>
+            </div>
+
+            {/* Sub-Navigation Pills */}
+            <div className="mb-5 flex items-center gap-2 overflow-x-auto pb-1">
+                {[
+                    {
+                        key: 'manual' as const,
+                        label: `Input Manual (${draftItems.length})`,
+                        icon: PackagePlus,
+                    },
+                    { key: 'excel' as const, label: 'Import Excel / CSV', icon: FileSpreadsheet },
+                    {
+                        key: 'history' as const,
+                        label: `Riwayat & Mutasi (${recentReceipts.length})`,
+                        icon: History,
+                    },
+                ].map((tab) => {
+                    const Icon = tab.icon;
+                    const active = activeTab === tab.key;
+                    return (
+                        <button
+                            key={tab.key}
+                            type="button"
+                            onClick={() => setActiveTab(tab.key)}
+                            className={cn(
+                                'inline-flex min-h-[42px] shrink-0 items-center gap-2 rounded-full border px-4 text-xs font-medium transition-all sm:text-[13px]',
+                                active
+                                    ? 'border-transparent bg-nav-active text-nav-active-foreground shadow-sm'
+                                    : 'border-border bg-card text-muted-foreground hover:bg-surface-subtle hover:text-foreground',
+                            )}
+                        >
+                            <Icon className="h-3.5 w-3.5" />
+                            <span>{tab.label}</span>
+                        </button>
+                    );
+                })}
+            </div>
+
+            {/* TAB 1: MANUAL STOCK-IN & REVIEW */}
+            {activeTab === 'manual' && (
+                <form onSubmit={handleSubmitStockIn} className="space-y-4">
+                    {/* Receipt Header Info */}
+                    <BentoCard className="p-5">
+                        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+                            <div>
+                                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                                    Supplier
+                                </label>
+                                <select
+                                    value={supplierId}
+                                    onChange={(e) => setSupplierId(e.target.value)}
+                                    className="h-11 w-full rounded-[14px] border border-border bg-surface-subtle px-3 text-sm outline-none focus:border-primary"
+                                >
+                                    <option value="">Umum / Tanpa Supplier</option>
+                                    {suppliers.map((s) => (
+                                        <option key={s.id} value={s.id}>
+                                            {s.name}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+
+                            <div>
+                                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                                    Nomor Nota Supplier (Opsional)
+                                </label>
+                                <input
+                                    type="text"
+                                    value={supplierInvoiceNo}
+                                    onChange={(e) => setSupplierInvoiceNo(e.target.value)}
+                                    placeholder="Misal: INV-AGEN-042"
+                                    className="h-11 w-full rounded-[14px] border border-border bg-surface-subtle px-3.5 text-sm outline-none focus:border-primary focus:bg-card"
+                                />
+                            </div>
+
+                            <div>
+                                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                                    Tanggal Nota
+                                </label>
+                                <input
+                                    type="date"
+                                    required
+                                    value={invoiceDate}
+                                    onChange={(e) => setInvoiceDate(e.target.value)}
+                                    className="h-11 w-full rounded-[14px] border border-border bg-surface-subtle px-3.5 text-sm outline-none focus:border-primary focus:bg-card"
+                                />
+                            </div>
+
+                            <div>
+                                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                                    Catatan Penerimaan
+                                </label>
+                                <input
+                                    type="text"
+                                    value={notes}
+                                    onChange={(e) => setNotes(e.target.value)}
+                                    placeholder="Opsional..."
+                                    className="h-11 w-full rounded-[14px] border border-border bg-surface-subtle px-3.5 text-sm outline-none focus:border-primary focus:bg-card"
+                                />
+                            </div>
+                        </div>
+                    </BentoCard>
+
+                    {/* Quick Product Picker */}
+                    <BentoCard className="p-5">
+                        <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                            <div className="relative flex-1">
+                                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                                <input
+                                    type="text"
+                                    value={productSearch}
+                                    onChange={(e) => setProductSearch(e.target.value)}
+                                    placeholder="Cari & klik produk untuk menambahkan ke daftar nota..."
+                                    className="h-11 w-full rounded-[14px] border border-border bg-surface-subtle pl-10 pr-4 text-sm outline-none focus:border-primary focus:bg-card"
+                                />
+                            </div>
+                            {sourceType === 'excel' && (
+                                <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-500/12 px-3 py-1.5 text-xs font-semibold text-blue-700 dark:text-blue-300">
+                                    <FileSpreadsheet className="h-3.5 w-3.5" />
+                                    <span>Dimuat dari Import Excel/CSV</span>
+                                </span>
+                            )}
+                        </div>
+
+                        <div className="flex flex-wrap gap-2">
+                            {filteredProducts.map((product) => (
+                                <button
+                                    key={product.id}
+                                    type="button"
+                                    onClick={() => addProductToDraft(product)}
+                                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-border bg-surface-subtle px-3.5 text-xs font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-card"
+                                >
+                                    <Plus className="h-3.5 w-3.5 text-primary" />
+                                    <span>{product.name}</span>
+                                    <span className="font-mono text-[10px] text-muted-foreground">
+                                        ({product.base_unit?.code})
+                                    </span>
+                                </button>
+                            ))}
+                        </div>
+                    </BentoCard>
+
+                    {/* Draft Items Pricing Confirmation List */}
+                    {draftItems.length === 0 ? (
+                        <BentoCard className="py-12 text-center">
+                            <PackagePlus className="mx-auto mb-3 h-10 w-10 text-muted-foreground/50" />
+                            <p className="text-sm font-medium text-foreground">
+                                Belum ada barang di daftar nota masuk
+                            </p>
+                            <p className="mt-1 text-xs text-muted-foreground">
+                                Klik salah satu produk di atas atau muat dari tab{' '}
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveTab('excel')}
+                                    className="font-semibold text-primary hover:underline"
+                                >
+                                    Import Excel / CSV
+                                </button>
+                                .
+                            </p>
+                        </BentoCard>
+                    ) : (
+                        <div className="space-y-3">
+                            {draftItems.map((row, idx) => {
+                                const product = productsById.get(row.product_id);
+                                if (!product) {
+                                    return null;
+                                }
+                                const rowErrKey = Object.keys(serverErrors).find((k) =>
+                                    k.startsWith(`items.${idx}`),
+                                );
+
+                                return (
+                                    <StockInRowPricingConfirm
+                                        key={row.localKey}
+                                        item={row}
+                                        product={product}
+                                        index={idx}
+                                        onChange={(patch) => updateDraftItem(row.localKey, patch)}
+                                        onRemove={() => removeDraftItem(row.localKey)}
+                                        errorMessage={rowErrKey ? serverErrors[rowErrKey] : undefined}
+                                    />
+                                );
+                            })}
+
+                            {/* Sticky Commit Summary Card */}
+                            <BentoCard className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
+                                <div>
+                                    <p className="text-xs text-muted-foreground">
+                                        Total Belanja Nota ({draftItems.length} baris barang)
+                                    </p>
+                                    <p className="text-2xl font-semibold tracking-[-0.03em] tabular-nums text-foreground">
+                                        {formatRupiah(totalDraftAmount)}
+                                    </p>
+                                </div>
+
+                                <button
+                                    type="submit"
+                                    disabled={submitting}
+                                    className="inline-flex h-12 items-center justify-center gap-2 rounded-full bg-nav-active px-7 text-sm font-medium text-nav-active-foreground shadow-sm transition-opacity hover:opacity-90 disabled:opacity-50"
+                                >
+                                    <CheckCircle2 className="h-4 w-4" />
+                                    <span>
+                                        {submitting
+                                            ? 'Menyimpan...'
+                                            : 'Konfirmasi & Simpan Stok Masuk'}
+                                    </span>
+                                </button>
+                            </BentoCard>
+                        </div>
+                    )}
+                </form>
+            )}
+
+            {/* TAB 2: EXCEL / CSV IMPORT (RUST CALAMINE) */}
+            {activeTab === 'excel' && (
+                <div className="space-y-4">
+                    <BentoCard className="p-6">
+                        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                            <div>
+                                <h2 className="text-base font-semibold text-foreground">
+                                    Upload File Excel (.xlsx) atau CSV
+                                </h2>
+                                <p className="mt-0.5 text-xs text-muted-foreground">
+                                    Diproses cepat oleh Rust Engine (<code>calamine</code> +{' '}
+                                    <code>rust_decimal</code>), lalu dimuat ke layar konfirmasi isi
+                                    kemasan & harga jual.
+                                </p>
+                            </div>
+                            <a
+                                href="/stock-in/excel-template"
+                                className="inline-flex h-10 items-center justify-center gap-2 rounded-full border border-border bg-surface-subtle px-4 text-xs font-medium text-foreground transition-colors hover:bg-card"
+                            >
+                                <Download className="h-3.5 w-3.5" />
+                                <span>Download Template CSV</span>
+                            </a>
+                        </div>
+
+                        {/* Column Mapper */}
+                        <div className="mt-5 grid grid-cols-2 gap-2.5 rounded-2xl border border-border bg-surface-subtle/50 p-4 sm:grid-cols-4 lg:grid-cols-7">
+                            {(
+                                [
+                                    ['sku_or_barcode', 'Kolom SKU'],
+                                    ['product_name', 'Kolom Nama'],
+                                    ['unit_code', 'Kolom Satuan'],
+                                    ['conversion_factor', 'Kolom Isi'],
+                                    ['qty_input', 'Kolom Qty'],
+                                    ['unit_buy_price', 'Kolom Harga'],
+                                    ['line_discount', 'Kolom Diskon'],
+                                ] as const
+                            ).map(([key, label]) => (
+                                <div key={key}>
+                                    <label className="mb-1 block text-[10px] font-medium text-muted-foreground">
+                                        {label}
+                                    </label>
+                                    <input
+                                        type="text"
+                                        value={columnMapping[key]}
+                                        onChange={(e) =>
+                                            setColumnMapping((prev) => ({
+                                                ...prev,
+                                                [key]: e.target.value,
+                                            }))
+                                        }
+                                        className="h-9 w-full rounded-xl border border-border bg-card px-2.5 font-mono text-xs outline-none focus:border-primary"
+                                    />
+                                </div>
+                            ))}
+                        </div>
+
+                        {/* Upload Dropzone */}
+                        <label className="mt-4 flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-border bg-surface-subtle/40 px-6 py-10 text-center transition-colors hover:border-primary/50 hover:bg-surface-subtle">
+                            <Upload className="mb-2.5 h-8 w-8 text-primary" />
+                            <p className="text-sm font-medium text-foreground">
+                                {excelLoading
+                                    ? 'Memproses spreadsheet...'
+                                    : 'Klik untuk memilih file .xlsx, .xls, atau .csv'}
+                            </p>
+                            <p className="mt-1 text-xs text-muted-foreground">
+                                Mendukung format angka Indonesia (Rp 120.000, desimal 0,5 kg)
+                            </p>
+                            <input
+                                type="file"
+                                accept=".xlsx,.xls,.csv,.txt"
+                                disabled={excelLoading}
+                                onChange={handleExcelUpload}
+                                className="hidden"
+                            />
+                        </label>
+
+                        {excelError && (
+                            <p className="mt-3 text-xs font-medium text-rose-600">{excelError}</p>
+                        )}
+                    </BentoCard>
+
+                    {/* Excel Preview Result */}
+                    {excelPreview && (
+                        <BentoCard className="p-6">
+                            <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-500/12 px-3 py-1 text-xs font-semibold text-blue-700 dark:text-blue-300">
+                                        <Sparkles className="h-3.5 w-3.5" />
+                                        <span>Engine: {excelPreview.engine}</span>
+                                    </span>
+                                    <span className="rounded-full bg-emerald-500/12 px-3 py-1 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                                        Valid: {excelPreview.valid_rows.length}
+                                    </span>
+                                    <span className="rounded-full bg-amber-500/15 px-3 py-1 text-xs font-semibold text-amber-800 dark:text-amber-300">
+                                        Perlu Cek: {excelPreview.warning_rows.length}
+                                    </span>
+                                    <span className="rounded-full bg-rose-500/12 px-3 py-1 text-xs font-semibold text-rose-700 dark:text-rose-300">
+                                        Error: {excelPreview.error_rows.length}
+                                    </span>
+                                </div>
+
+                                <button
+                                    type="button"
+                                    onClick={loadExcelMatchesToManualReview}
+                                    className="inline-flex h-10 items-center justify-center gap-2 rounded-full bg-nav-active px-5 text-xs font-medium text-nav-active-foreground hover:opacity-90"
+                                >
+                                    <span>Muat ke Layar Konfirmasi Harga</span>
+                                    <ArrowRight className="h-3.5 w-3.5" />
+                                </button>
+                            </div>
+
+                            <div className="overflow-x-auto">
+                                <table className="w-full text-left text-xs">
+                                    <thead>
+                                        <tr className="border-b border-border text-muted-foreground">
+                                            <th className="py-2 pr-3">Baris</th>
+                                            <th className="py-2 pr-3">Data File</th>
+                                            <th className="py-2 pr-3">Cocok Produk Toko</th>
+                                            <th className="py-2 pr-3">Qty & Satuan</th>
+                                            <th className="py-2">Harga Beli</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-border">
+                                        {[
+                                            ...excelPreview.valid_rows,
+                                            ...excelPreview.warning_rows,
+                                        ].map((row) => (
+                                            <tr key={row.row_number}>
+                                                <td className="py-2.5 pr-3 font-mono text-muted-foreground">
+                                                    #{row.row_number}
+                                                </td>
+                                                <td className="py-2.5 pr-3">
+                                                    <p className="font-medium text-foreground">
+                                                        {row.product_name}
+                                                    </p>
+                                                    <p className="font-mono text-[11px] text-muted-foreground">
+                                                        {row.sku_or_barcode ?? '—'}
+                                                    </p>
+                                                </td>
+                                                <td className="py-2.5 pr-3">
+                                                    {row.matched_product_name ? (
+                                                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/12 px-2.5 py-0.5 font-medium text-emerald-700 dark:text-emerald-300">
+                                                            <CheckCircle2 className="h-3 w-3" />
+                                                            {row.matched_product_name}
+                                                        </span>
+                                                    ) : (
+                                                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 font-medium text-amber-800 dark:text-amber-300">
+                                                            <AlertTriangle className="h-3 w-3" />
+                                                            Belum cocok di katalog
+                                                        </span>
+                                                    )}
+                                                </td>
+                                                <td className="py-2.5 pr-3 tabular-nums">
+                                                    {row.qty_input} {row.unit_code} (isi{' '}
+                                                    {row.matched_conversion_factor})
+                                                </td>
+                                                <td className="py-2.5 font-semibold tabular-nums">
+                                                    {formatRupiah(Number(row.unit_buy_price))}
+                                                </td>
+                                            </tr>
+                                        ))}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </BentoCard>
+                    )}
+                </div>
+            )}
+
+            {/* TAB 3: HISTORY & STOCK MOVEMENTS LEDGER */}
+            {activeTab === 'history' && (
+                <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                    <BentoCard title="Riwayat Nota Stok Masuk" className="lg:col-span-7">
+                        {recentReceipts.length === 0 ? (
+                            <p className="py-8 text-center text-sm text-muted-foreground">
+                                Belum ada transaksi stok masuk yang tersimpan.
+                            </p>
+                        ) : (
+                            <div className="space-y-3">
+                                {recentReceipts.map((rec) => (
+                                    <div
+                                        key={rec.id}
+                                        className="rounded-2xl border border-border bg-surface-subtle/50 p-4"
+                                    >
+                                        <div className="flex flex-wrap items-start justify-between gap-2">
+                                            <div>
+                                                <div className="flex items-center gap-2">
+                                                    <span className="font-mono text-sm font-semibold text-foreground">
+                                                        {rec.receipt_number}
+                                                    </span>
+                                                    <span className="rounded-full bg-card px-2 py-0.5 text-[10px] font-medium uppercase text-muted-foreground">
+                                                        {rec.source_type}
+                                                    </span>
+                                                    {rec.has_price_or_cost_alert && (
+                                                        <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
+                                                            Perubahan Harga / Kemasan
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <p className="mt-0.5 text-xs text-muted-foreground">
+                                                    {rec.invoice_date} ·{' '}
+                                                    {rec.supplier?.name ?? 'Tanpa supplier'} · Oleh{' '}
+                                                    {rec.creator?.name ?? '—'}
+                                                </p>
+                                            </div>
+                                            <span className="text-sm font-semibold tabular-nums text-foreground">
+                                                {formatRupiah(Number(rec.total_amount))}
+                                            </span>
+                                        </div>
+
+                                        <div className="mt-3 space-y-1.5 border-t border-border pt-2.5 text-xs">
+                                            {rec.items.map((it) => (
+                                                <div
+                                                    key={it.id}
+                                                    className="flex flex-wrap items-center justify-between gap-2"
+                                                >
+                                                    <div>
+                                                        <span className="font-medium text-foreground">
+                                                            {it.product_name}
+                                                        </span>{' '}
+                                                        <span className="tabular-nums text-muted-foreground">
+                                                            ({Number(it.qty_input)} {it.unit_code} ×{' '}
+                                                            {Number(it.conversion_factor)} = +
+                                                            {Number(it.base_qty_added)})
+                                                        </span>
+                                                    </div>
+                                                    <div className="flex flex-wrap items-center gap-2 tabular-nums">
+                                                        <span className="text-muted-foreground">
+                                                            Modal nota:{' '}
+                                                            {formatCost(
+                                                                Number(it.net_base_buy_cost),
+                                                            )}
+                                                        </span>
+                                                        {canViewCost && it.new_avg_cost && (
+                                                            <span className="rounded bg-blue-500/10 px-1.5 py-0.5 font-medium text-blue-700 dark:text-blue-300">
+                                                                HPP Avg:{' '}
+                                                                {formatCost(
+                                                                    Number(it.new_avg_cost),
+                                                                )}
+                                                            </span>
+                                                        )}
+                                                        <span
+                                                            className={cn(
+                                                                'font-semibold',
+                                                                it.sell_price_changed
+                                                                    ? 'text-amber-700 dark:text-amber-300'
+                                                                    : 'text-emerald-700 dark:text-emerald-400',
+                                                            )}
+                                                        >
+                                                            Jual:{' '}
+                                                            {formatRupiah(
+                                                                Number(
+                                                                    it.confirmed_base_sell_price,
+                                                                ),
+                                                            )}
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </BentoCard>
+
+                    <BentoCard title="Kartu Mutasi Stok Terbaru" className="lg:col-span-5">
+                        {recentMovements.length === 0 ? (
+                            <p className="py-8 text-center text-sm text-muted-foreground">
+                                Belum ada mutasi kartu stok.
+                            </p>
+                        ) : (
+                            <div className="divide-y divide-border text-xs">
+                                {recentMovements.map((m) => (
+                                    <div
+                                        key={m.id}
+                                        className="flex items-center justify-between gap-2 py-2.5"
+                                    >
+                                        <div className="min-w-0">
+                                            <p className="truncate font-medium text-foreground">
+                                                {m.product_name}
+                                            </p>
+                                            <p className="text-[11px] text-muted-foreground">
+                                                {m.notes ?? m.movement_type} ·{' '}
+                                                {Number(m.balance_before)} →{' '}
+                                                <strong>{Number(m.balance_after)}</strong>{' '}
+                                                {m.unit_code}
+                                            </p>
+                                        </div>
+                                        <span className="shrink-0 font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+                                            +{formatQty(Number(m.qty_change), m.unit_code ?? '')}
+                                        </span>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </BentoCard>
+                </div>
+            )}
+        </AppShell>
+    );
+}

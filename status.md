@@ -1,7 +1,7 @@
 # Status Proyek & Peta Jalan Implementasi — MyCasier
 
-> **Pembaruan Terakhir:** 2026-12-24 (Hari 2 / Milestone 2 Selesai — Siap Masuk Hari 3)  
-> **Fase Aktif:** Milestone 2 Selesai -> Siap Masuk **Milestone 3 (Stok Masuk Manual, Konfirmasi Kemasan/Harga Jual & Rust Excel Parser)**  
+> **Pembaruan Terakhir:** 2026-12-24 (Hari 3 Selesai — Lanjut Hari 4 Vision AI Nota)  
+> **Fase Aktif:** Milestone 3 (Bagian 1: Manual & Excel) Selesai -> Masuk **Hari 4 (Vision AI Foto Nota & Alias Learning)**  
 
 ---
 
@@ -11,9 +11,9 @@
 | :--- | :---: | :--- |
 | **Brainstorming & Audit Arsitektur (v1.2)** | Selesai | Seluruh 16 temuan audit (Kritis, Penting, Minor) & pemangkasan scope MVP telah diterapkan. |
 | **Dokumentasi Fondasi (9 File)** | Selesai | `prd.md`, `architecture.md`, `schema.md`, `design-system.md`, `hardware.md`, `rules.md`, `CLAUDE.md`, `AGENTS.md`, `status.md`. |
-| **Backend Core (`web/` - Laravel 12 + PG17)** | Milestone 2 Selesai | Auth, Global Store Scope, Dynamic RBAC, PIN Manajer (rate-limited + audit), CRUD Katalog Multi-Satuan + `ProductResource` anti-bocor HPP, 12 tests lulus. |
-| **Focused Sidecar (`rust-engine/` - Axum)** | Milestone 1 Selesai | Axum `:8081`, constant-time `X-Internal-Token`, `/internal/v1/health`, DTO Hari 3–4, `Dockerfile` & `docker-compose.dev.yml`. |
-| **Frontend & Browser ESC/POS (React 19 TS)** | Milestone 2 Selesai | Login Soft Bento, `ManagerPinModal` 6-digit, `AppShell` berbasis permission, Katalog Multi-Satuan (Produk/Kategori/Satuan/Supplier), & Manajemen Pengguna. |
+| **Backend Core (`web/` - Laravel 12 + PG17)** | Hari 3 Selesai | Auth, RBAC, PIN Manajer, Katalog Multi-Satuan, `CommitStockReceiptAction` (HPP 4 desimal `BigDecimal` + proteksi konversi), & Excel preview/fallback; 18 tests lulus. |
+| **Focused Sidecar (`rust-engine/` - Axum)** | Hari 3 Selesai | Axum `:8081`, `X-Internal-Token`, `/health`, & streaming Excel parser (`calamine` + `csv` + `rust_decimal`) + unit tests. |
+| **Frontend & Browser ESC/POS (React 19 TS)** | Hari 3 Selesai | Soft Bento v1.5, Login, PIN Modal, Katalog Multi-Satuan, & halaman Stok Masuk (`<StockInRowPricingConfirm />`, Excel Mapper, Riwayat Mutasi). |
 | **Paket Deploy Caddy DNS-01 + Cloudflare Tunnel** | Menunggu MVP | Arsitektur HTTPS LAN offline sudah dikunci di `architecture.md` & `hardware.md`. |
 
 ---
@@ -55,9 +55,9 @@
 - [x] Multi-Satuan (`product_units` dengan `store_id` & `UNIQUE(store_id, barcode)`) + isolasi server-side agar seluruh field HPP historis/akumulasi toko (`avg_cost`, `last_buy_cost`, `prev_avg_cost`, `new_avg_cost`, `cogs_snapshot`) tidak pernah dikirim ke `staff` (sementara `net_base_buy_cost` nota yang sedang diinput tetap tersedia saat Stok Masuk).
 
 #### Milestone 3: Tiga Jalur Stok Masuk + Konfirmasi Isi Kemasan & Harga Jual Real-Time
-- [ ] Stok Masuk Manual + konfirmasi isi per kemasan (`save_conversion_as_default = FALSE`, wajib konfirmasi ulang harga jual kemasan bila dicentang `TRUE` & rasio berubah) + kalkulator `net_base_buy_cost` -> konfirmasi/ubah Harga Jual tanpa blokir PIN, tercatat di `stock_receipt_items` & `audit_logs`.
-- [ ] Kalkulasi HPP *Moving Average* 4 desimal atomik (`lockForUpdate`) + `stock_movements`.
-- [ ] Endpoint Rust `/internal/v1/excel/parse` (`calamine`) + Form Pemetaan Kolom Excel & Preview Commit.
+- [x] Stok Masuk Manual + konfirmasi isi per kemasan (`save_conversion_as_default = FALSE`, wajib konfirmasi ulang harga jual kemasan bila dicentang `TRUE` & rasio berubah) + kalkulator `net_base_buy_cost` -> konfirmasi/ubah Harga Jual tanpa blokir PIN, tercatat di `stock_receipt_items` & `audit_logs`.
+- [x] Kalkulasi HPP *Moving Average* 4 desimal atomik (`lockForUpdate`) + `stock_movements`.
+- [x] Endpoint Rust `/internal/v1/excel/parse` (`calamine`) + Form Pemetaan Kolom Excel & Preview Commit.
 - [ ] Endpoint Rust `/internal/v1/receipt-ocr/process` (optimasi `.webp` + `gemini-3.8-flash` / `gemini-3.5-flash-lite` + pencocokan `product_aliases` & *fuzzy matching*) + Layar Review Interaktif HP/Desktop lengkap dengan konfirmasi isi kemasan & harga jual.
 
 #### Milestone 4: POS Idempoten, Shift Laci, Kasbon, & Retur Sebagian
