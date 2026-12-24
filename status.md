@@ -1,7 +1,7 @@
 # Status Proyek & Peta Jalan Implementasi — MyCasier
 
-> **Pembaruan Terakhir:** 2026-12-23 (v1.4 — Accounting & LAN DNS Hardening)  
-> **Fase Aktif:** Fase 0 Selesai (100%) -> Siap Masuk **Milestone 1 (Scaffolding Monorepo Laravel 12 + Rust Sidecar + 27 Tabel PostgreSQL)**  
+> **Pembaruan Terakhir:** 2026-12-24 (Hari 1 / Milestone 1 Selesai — Lanjut Hari 2)  
+> **Fase Aktif:** Milestone 1 Selesai -> Masuk **Milestone 2 (Auth, Dynamic RBAC, PIN Manajer & Katalog Multi-Satuan)**  
 
 ---
 
@@ -11,9 +11,9 @@
 | :--- | :---: | :--- |
 | **Brainstorming & Audit Arsitektur (v1.2)** | Selesai | Seluruh 16 temuan audit (Kritis, Penting, Minor) & pemangkasan scope MVP telah diterapkan. |
 | **Dokumentasi Fondasi (9 File)** | Selesai | `prd.md`, `architecture.md`, `schema.md`, `design-system.md`, `hardware.md`, `rules.md`, `CLAUDE.md`, `AGENTS.md`, `status.md`. |
-| **Backend Core (`web/` - Laravel 12 + PG17)** | Belum Dimulai | Tanpa Redis (Database Session/Cache/Queue), siap di-scaffold pada Milestone 1. |
-| **Focused Sidecar (`rust-engine/` - Axum)** | Belum Dimulai | Fokus Excel (`calamine`) & Vision AI Nota (`gemini-3.8-flash`), siap di Milestone 1. |
-| **Frontend & Browser ESC/POS (React 19 TS)** | Belum Dimulai | Font `.woff2` *self-hosted* + `escposEncoder.ts` offline-ready, siap di Milestone 1. |
+| **Backend Core (`web/` - Laravel 12 + PG17)** | Milestone 1 Selesai | 27 tabel domain, seeder, `RustEngineClient`, tanpa Redis, `phpunit.xml` `:memory:`, 7 tests lulus. |
+| **Focused Sidecar (`rust-engine/` - Axum)** | Milestone 1 Selesai | Axum `:8081`, constant-time `X-Internal-Token`, `/internal/v1/health`, DTO Hari 3–4, `Dockerfile` & `docker-compose.dev.yml`. |
+| **Frontend & Browser ESC/POS (React 19 TS)** | Milestone 1 Selesai | `AppShell` Soft Bento v1.5, logo tema MyCasier, font `.woff2` *self-hosted*, halaman `Overview` responsif Light/Dark. |
 | **Paket Deploy Caddy DNS-01 + Cloudflare Tunnel** | Menunggu MVP | Arsitektur HTTPS LAN offline sudah dikunci di `architecture.md` & `hardware.md`. |
 
 ---
@@ -43,11 +43,11 @@
 ### Fase 1 — Lean & Hardened Core MVP (`MUST HAVE`)
 
 #### Milestone 1: Fondasi Monorepo, 27 Tabel PostgreSQL & Self-Hosted UI Shell
-- [ ] Inisialisasi `web/` (Laravel 12 tanpa Redis, memakai PostgreSQL driver untuk session/cache/queue + Inertia v2 + React 19 TS + Tailwind v4 + `shadcn/ui`).
-- [ ] Bundel lokal font `.woff2` (`Plus Jakarta Sans` & `JetBrains Mono`) tanpa satu pun dependensi CDN eksternal.
-- [ ] Inisialisasi `rust-engine/` (Axum + `rust_decimal` + middleware `X-Internal-Token` + `/internal/v1/health`) & `RustEngineClient.php`.
-- [ ] Migrasi PostgreSQL 17 lengkap (**27 tabel domain** sesuai `schema.md` + ekstensi `pg_trgm` + seluruh composite index `store_id`).
-- [ ] Seeder awal (Toko utama, 3 Role, Permission Matrix standar, Satuan dasar) & layout responsif (`AppShell` Desktop/Tablet/Mobile + *Light/Dark Mode*).
+- [x] Inisialisasi `web/` (Laravel 12 tanpa Redis, memakai PostgreSQL driver untuk session/cache/queue + Inertia + React 19 TS + Tailwind v4).
+- [x] Bundel lokal font `.woff2` (`Plus Jakarta Sans` & `JetBrains Mono`) tanpa satu pun dependensi CDN eksternal.
+- [x] Inisialisasi `rust-engine/` (Axum + `rust_decimal` + middleware `X-Internal-Token` + `/internal/v1/health`) & `RustEngineClient.php`.
+- [x] Migrasi PostgreSQL 17 lengkap (**27 tabel domain** sesuai `schema.md` + ekstensi `pg_trgm` + seluruh composite index `store_id`).
+- [x] Seeder awal (Toko utama, 3 Role, Permission Matrix standar, Satuan dasar) & layout responsif (`AppShell` Soft Bento v1.5 Desktop/Tablet/Mobile + *Light/Dark Mode* + logo tema MyCasier).
 
 #### Milestone 2: Auth, Dynamic RBAC, PIN Manajer & Katalog Multi-Satuan
 - [ ] Login, manajemen user, hashing 6-digit PIN Manajer, & endpoint verifikasi PIN dengan *rate-limiter* + `audit_logs`.

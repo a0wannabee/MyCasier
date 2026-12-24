@@ -1,0 +1,38 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: mycasier-postgres-dev
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: mycasier
+      POSTGRES_USER: mycasier
+      POSTGRES_PASSWORD: mycasier_dev_password
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mycasier -d mycasier"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  rust-engine:
+    build:
+      context: ./rust-engine
+      dockerfile: Dockerfile
+    container_name: mycasier-rust-dev
+    restart: unless-stopped
+    environment:
+      RUST_ENGINE_HOST: 0.0.0.0
+      RUST_ENGINE_PORT: 8081
+      RUST_INTERNAL_TOKEN: mycasier-dev-internal-token-32chars
+      STORAGE_BASE_PATH: /storage
+      RUST_LOG: info,mycasier_rust_engine=debug
+    ports:
+      - "127.0.0.1:8081:8081"
+    volumes:
+      - ./web/storage/app/private:/storage
+
+volumes:
+  postgres_data:

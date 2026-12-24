@@ -1,0 +1,22 @@
+[package]
+name = "mycasier-rust-engine"
+version = "0.1.0"
+edition = "2021"
+description = "Internal compute sidecar for MyCasier (streaming Excel parser & Vision AI supplier receipt OCR/matching)"
+
+[dependencies]
+axum = "0.8"
+dotenvy = "0.15"
+rust_decimal = { version = "1.36", features = ["serde-with-str"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+subtle = "2.6"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tower-http = { version = "0.6", features = ["limit", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }

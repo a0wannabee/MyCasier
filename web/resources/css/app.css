@@ -1,0 +1,170 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/plus-jakarta-sans';
+@import '@fontsource-variable/jetbrains-mono';
+
+@source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
+@source '../../storage/framework/views/*.php';
+@source '../**/*.blade.php';
+@source '../**/*.tsx';
+@source '../**/*.ts';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+    --font-sans: 'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+    --color-background: var(--background);
+    --color-card: var(--card);
+    --color-surface-subtle: var(--surface-subtle);
+    --color-foreground: var(--foreground);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-border: var(--border);
+    --color-nav-active: var(--nav-active);
+    --color-nav-active-foreground: var(--nav-active-foreground);
+    --color-primary: var(--primary);
+    --color-primary-foreground: var(--primary-foreground);
+}
+
+:root {
+    --background: #f6f7f9;
+    --card: #ffffff;
+    --surface-subtle: #f1f2f6;
+    --foreground: #111318;
+    --muted-foreground: #717684;
+    --border: rgba(17, 19, 24, 0.07);
+    --nav-active: #18181b;
+    --nav-active-foreground: #ffffff;
+    --primary: #2563eb;
+    --primary-foreground: #ffffff;
+}
+
+.dark {
+    --background: #0b0e14;
+    --card: #131720;
+    --surface-subtle: #1b212e;
+    --foreground: #f4f6fa;
+    --muted-foreground: #8e95a5;
+    --border: rgba(255, 255, 255, 0.08);
+    --nav-active: #f4f6fa;
+    --nav-active-foreground: #111318;
+    --primary: #3b82f6;
+    --primary-foreground: #ffffff;
+}
+
+@layer base {
+    html,
+    body {
+        font-family: var(--font-sans);
+        overflow-x: hidden;
+    }
+}
+
+.bento-card {
+    border-radius: 22px;
+    background-color: var(--card);
+    border: 1px solid var(--border);
+    box-shadow:
+        0 1px 2px rgba(17, 19, 24, 0.03),
+        0 10px 28px -12px rgba(17, 19, 24, 0.06);
+}
+
+.dark .bento-card {
+    box-shadow:
+        0 1px 2px rgba(0, 0, 0, 0.25),
+        0 12px 30px -12px rgba(0, 0, 0, 0.45);
+}
+
+/* Signature Diagonal Hatched Stripes from Reference */
+.bg-hatch-green {
+    background-image: repeating-linear-gradient(
+        -55deg,
+        #16a34a 0px,
+        #16a34a 3px,
+        #4ade80 3px,
+        #4ade80 6px
+    );
+}
+
+.bg-hatch-blue {
+    background-image: repeating-linear-gradient(
+        -55deg,
+        #2563eb 0px,
+        #2563eb 3px,
+        #60a5fa 3px,
+        #60a5fa 6px
+    );
+}
+
+.bg-hatch-pink {
+    background-image: repeating-linear-gradient(
+        -55deg,
+        #db2777 0px,
+        #db2777 3px,
+        #f472b6 3px,
+        #f472b6 6px
+    );
+}
+
+.bg-hatch-funnel {
+    background-image:
+        repeating-linear-gradient(
+            -45deg,
+            rgba(255, 255, 255, 0.34) 0px,
+            rgba(255, 255, 255, 0.34) 2px,
+            transparent 2px,
+            transparent 6px
+        ),
+        linear-gradient(180deg, #2563eb 0%, #60a5fa 58%, rgba(147, 197, 253, 0.2) 100%);
+}
+
+.bg-funnel-active {
+    background-image: linear-gradient(180deg, #1d4ed8 0%, #2563eb 55%, #60a5fa 100%);
+}
+
+.frosted-ai-bar {
+    background: linear-gradient(
+        180deg,
+        rgba(219, 234, 254, 0.55) 0%,
+        rgba(191, 219, 254, 0.72) 100%
+    );
+    backdrop-filter: blur(12px);
+}
+
+.dark .frosted-ai-bar {
+    background: linear-gradient(
+        180deg,
+        rgba(30, 58, 138, 0.35) 0%,
+        rgba(23, 37, 84, 0.55) 100%
+    );
+}
+
+/* Luminous Ice-Cobalt Glass Insight Card (Light Mode) */
+.insight-mesh-card {
+    background:
+        radial-gradient(circle at 92% 14%, rgba(147, 197, 253, 0.55) 0%, rgba(147, 197, 253, 0) 48%),
+        radial-gradient(circle at 10% 88%, rgba(167, 243, 208, 0.42) 0%, rgba(167, 243, 208, 0) 46%),
+        radial-gradient(circle at 78% 82%, rgba(196, 181, 253, 0.32) 0%, rgba(196, 181, 253, 0) 45%),
+        linear-gradient(145deg, #ffffff 0%, #eff6ff 52%, #e0eeff 100%);
+    border: 1px solid rgba(37, 99, 235, 0.14);
+    box-shadow:
+        0 1px 2px rgba(17, 19, 24, 0.03),
+        0 12px 30px -12px rgba(37, 99, 235, 0.14);
+}
+
+/* Sleek Deep Obsidian-Cobalt Aurora Insight Card (Dark Mode) */
+.dark .insight-mesh-card {
+    background:
+        radial-gradient(circle at 88% 16%, rgba(56, 189, 248, 0.35) 0%, rgba(56, 189, 248, 0) 45%),
+        radial-gradient(circle at 18% 86%, rgba(37, 99, 235, 0.55) 0%, rgba(15, 23, 42, 0) 58%),
+        radial-gradient(circle at 82% 84%, rgba(16, 185, 129, 0.25) 0%, rgba(16, 185, 129, 0) 44%),
+        linear-gradient(145deg, #131b2e 0%, #0d1322 60%, #0b0f1c 100%);
+    border: 1px solid rgba(96, 165, 250, 0.2);
+    box-shadow:
+        0 1px 2px rgba(0, 0, 0, 0.3),
+        0 14px 34px -12px rgba(0, 0, 0, 0.55);
+}
+
+.safe-pb {
+    padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}

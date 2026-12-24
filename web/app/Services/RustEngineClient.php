@@ -1,0 +1,65 @@
+<?php
+
+namespace App\Services;
+
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
+
+class RustEngineClient
+{
+    public function __construct(
+        private readonly ?string $baseUrl = null,
+        private readonly ?string $internalToken = null,
+        private readonly ?int $timeoutSeconds = null,
+    ) {}
+
+    private function client(): PendingRequest
+    {
+        return Http::baseUrl($this->baseUrl ?? (string) config('rust_engine.base_url'))
+            ->timeout($this->timeoutSeconds ?? (int) config('rust_engine.timeout_seconds', 15))
+            ->acceptJson()
+            ->withHeaders([
+                'X-Internal-Token' => $this->internalToken ?? (string) config('rust_engine.internal_token'),
+                'X-Request-Id' => (string) Str::uuid(),
+            ]);
+    }
+
+    /**
+     * Check internal Rust Axum sidecar availability (/internal/v1/health).
+     *
+     * @return array{online: bool, status: string, service?: string, version?: string, uptime_seconds?: int, capabilities?: array<int, string>, error?: string}
+     */
+    public function health(): array
+    {
+        try {
+            $response = $this->client()->timeout(2)->get('/internal/v1/health');
+
+            if ($response->successful()) {
+                $data = $response->json();
+
+                return [
+                    'online' => true,
+                    'status' => (string) ($data['status'] ?? 'ok'),
+                    'service' => (string) ($data['service'] ?? 'mycasier-rust-engine'),
+                    'version' => (string) ($data['version'] ?? '0.1.0'),
+                    'uptime_seconds' => (int) ($data['uptime_seconds'] ?? 0),
+                    'capabilities' => is_array($data['capabilities'] ?? null) ? $data['capabilities'] : [],
+                ];
+            }
+
+            return [
+                'online' => false,
+                'status' => 'http_error',
+                'error' => 'HTTP '.$response->status(),
+            ];
+        } catch (ConnectionException) {
+            return [
+                'online' => false,
+                'status' => 'offline',
+                'error' => 'Rust sidecar belum aktif di '.($this->baseUrl ?? config('rust_engine.base_url')),
+            ];
+        }
+    }
+}

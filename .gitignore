@@ -1,0 +1,21 @@
+# Monorepo ignores
+.DS_Store
+Thumbs.db
+
+# Laravel (web/)
+web/.env
+web/vendor/
+web/node_modules/
+web/public/build/
+web/public/hot
+web/database/database.sqlite
+web/storage/*.key
+web/storage/logs/*.log
+web/storage/framework/cache/data/*
+web/storage/framework/sessions/*
+web/storage/framework/views/*
+!web/storage/logs/.gitignore
+
+# Rust Sidecar (rust-engine/)
+rust-engine/.env
+rust-engine/target/
