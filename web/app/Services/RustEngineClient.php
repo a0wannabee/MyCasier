@@ -92,4 +92,28 @@ class RustEngineClient
             return null;
         }
     }
+
+    /**
+     * Send supplier receipt photo + decrypted AI config + store catalog/aliases to Rust sidecar.
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>|null
+     */
+    public function processReceiptOcr(array $payload): ?array
+    {
+        try {
+            $response = $this->client()->timeout(45)->post('/internal/v1/receipt-ocr/process', $payload);
+
+            if ($response->successful()) {
+                /** @var array<string, mixed> $decoded */
+                $decoded = $response->json();
+
+                return $decoded;
+            }
+
+            return null;
+        } catch (ConnectionException) {
+            return null;
+        }
+    }
 }

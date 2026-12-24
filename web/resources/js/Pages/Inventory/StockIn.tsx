@@ -1,3 +1,4 @@
+import { AiReceiptReviewWorkspace } from '@/Components/Inventory/AiReceiptReviewWorkspace';
 import {
     StockInRowPricingConfirm,
     type StockInDraftItem,
@@ -6,6 +7,7 @@ import { BentoCard } from '@/Components/ui/BentoCard';
 import { AppShell } from '@/Layouts/AppShell';
 import { cn, formatCost, formatQty, formatRupiah } from '@/lib/utils';
 import type {
+    AiConfigSummary,
     ExcelPreviewResponse,
     ProductItem,
     RustHealthStatus,
@@ -13,11 +15,13 @@ import type {
     StockMovementSummary,
     StockReceiptSummary,
     SupplierItem,
+    UnitItem,
 } from '@/types';
 import { Head, router, usePage } from '@inertiajs/react';
 import {
     AlertTriangle,
     ArrowRight,
+    Camera,
     CheckCircle2,
     Download,
     FileSpreadsheet,
@@ -32,27 +36,37 @@ import { useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 
 interface StockInPageProps {
     products: ProductItem[];
+    categories: Array<{ id: number; name: string }>;
     suppliers: SupplierItem[];
+    units: UnitItem[];
     recentReceipts: StockReceiptSummary[];
     recentMovements: StockMovementSummary[];
     rustHealth: RustHealthStatus;
+    aiConfig: AiConfigSummary;
+    aliasesCount: number;
 }
 
-type StockInTab = 'manual' | 'excel' | 'history';
+type StockInTab = 'manual' | 'ai' | 'excel' | 'history';
 
 export default function StockInPage({
-    products,
+    products: initialProducts,
+    categories,
     suppliers,
+    units,
     recentReceipts,
     recentMovements,
     rustHealth,
+    aiConfig,
+    aliasesCount,
 }: StockInPageProps) {
     const { auth } = usePage<SharedPageProps>().props;
     const canViewCost = Boolean(auth.user?.canViewCost);
 
+    const [catalogProducts, setCatalogProducts] = useState<ProductItem[]>(initialProducts);
     const [activeTab, setActiveTab] = useState<StockInTab>('manual');
-    const [sourceType, setSourceType] = useState<'manual' | 'excel'>('manual');
+    const [sourceType, setSourceType] = useState<'manual' | 'excel' | 'ai_receipt'>('manual');
     const [sourceFilePath, setSourceFilePath] = useState<string | null>(null);
+    const [aiRawExtraction, setAiRawExtraction] = useState<Record<string, unknown> | null>(null);
     const [supplierId, setSupplierId] = useState<string>(
         suppliers[0]?.id ? String(suppliers[0].id) : '',
     );
@@ -81,16 +95,16 @@ export default function StockInPage({
 
     const productsById = useMemo(() => {
         const map = new Map<number, ProductItem>();
-        products.forEach((p) => map.set(p.id, p));
+        catalogProducts.forEach((p) => map.set(p.id, p));
         return map;
-    }, [products]);
+    }, [catalogProducts]);
 
     const filteredProducts = useMemo(() => {
         const q = productSearch.trim().toLowerCase();
         if (!q) {
-            return products.slice(0, 8);
+            return catalogProducts.slice(0, 8);
         }
-        return products
+        return catalogProducts
             .filter(
                 (p) =>
                     p.name.toLowerCase().includes(q) ||
@@ -98,7 +112,7 @@ export default function StockInPage({
                     p.units.some((u) => u.barcode?.toLowerCase().includes(q)),
             )
             .slice(0, 10);
-    }, [products, productSearch]);
+    }, [catalogProducts, productSearch]);
 
     const addProductToDraft = (product: ProductItem) => {
         const defaultBuyUnit =
@@ -180,6 +194,9 @@ export default function StockInPage({
             return {
                 product_id: row.product_id,
                 product_unit_id: row.product_unit_id,
+                raw_ocr_text: row.raw_ocr_text ?? null,
+                raw_unit_hint: row.raw_unit_hint ?? null,
+                ai_confidence: row.ai_confidence ?? null,
                 qty_input: row.qty_input,
                 conversion_factor: isPackaging ? row.conversion_factor : '1',
                 save_conversion_as_default: row.save_conversion_as_default,
@@ -199,8 +216,9 @@ export default function StockInPage({
                 invoice_date: invoiceDate,
                 notes: notes || null,
                 source_file_path: sourceFilePath,
+                ai_raw_extraction: aiRawExtraction,
                 items: payloadItems,
-            },
+            } as unknown as Record<string, string>,
             {
                 onSuccess: () => {
                     setDraftItems([]);
@@ -208,6 +226,7 @@ export default function StockInPage({
                     setNotes('');
                     setSourceType('manual');
                     setSourceFilePath(null);
+                    setAiRawExtraction(null);
                     setExcelPreview(null);
                     setActiveTab('history');
                 },
@@ -340,9 +359,10 @@ export default function StockInPage({
                 {[
                     {
                         key: 'manual' as const,
-                        label: `Input Manual (${draftItems.length})`,
+                        label: `Input & Konfirmasi (${draftItems.length})`,
                         icon: PackagePlus,
                     },
+                    { key: 'ai' as const, label: 'Foto Nota AI', icon: Camera },
                     { key: 'excel' as const, label: 'Import Excel / CSV', icon: FileSpreadsheet },
                     {
                         key: 'history' as const,
@@ -449,6 +469,12 @@ export default function StockInPage({
                                     className="h-11 w-full rounded-[14px] border border-border bg-surface-subtle pl-10 pr-4 text-sm outline-none focus:border-primary focus:bg-card"
                                 />
                             </div>
+                            {sourceType === 'ai_receipt' && (
+                                <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-500/12 px-3 py-1.5 text-xs font-semibold text-blue-700 dark:text-blue-300">
+                                    <Sparkles className="h-3.5 w-3.5" />
+                                    <span>Dimuat dari Foto Nota AI (Auto-Learn Alias)</span>
+                                </span>
+                            )}
                             {sourceType === 'excel' && (
                                 <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-500/12 px-3 py-1.5 text-xs font-semibold text-blue-700 dark:text-blue-300">
                                     <FileSpreadsheet className="h-3.5 w-3.5" />
@@ -547,7 +573,41 @@ export default function StockInPage({
                 </form>
             )}
 
-            {/* TAB 2: EXCEL / CSV IMPORT (RUST CALAMINE) */}
+            {/* TAB 2: AI PHOTO RECEIPT OCR & REVIEW */}
+            {activeTab === 'ai' && (
+                <AiReceiptReviewWorkspace
+                    products={catalogProducts}
+                    categories={categories}
+                    units={units}
+                    supplierId={supplierId}
+                    aiConfig={aiConfig}
+                    aliasesCount={aliasesCount}
+                    onProductQuickCreated={(created) =>
+                        setCatalogProducts((prev) => [created, ...prev])
+                    }
+                    onLoadToConfirm={({
+                        items,
+                        sourceFilePath: path,
+                        supplierInvoiceNo: invNo,
+                        invoiceDate: invDate,
+                        rawExtraction,
+                    }) => {
+                        setDraftItems(items);
+                        setSourceType('ai_receipt');
+                        setSourceFilePath(path);
+                        setAiRawExtraction(rawExtraction);
+                        if (invNo) {
+                            setSupplierInvoiceNo(invNo);
+                        }
+                        if (invDate) {
+                            setInvoiceDate(invDate);
+                        }
+                        setActiveTab('manual');
+                    }}
+                />
+            )}
+
+            {/* TAB 3: EXCEL / CSV IMPORT (RUST CALAMINE) */}
             {activeTab === 'excel' && (
                 <div className="space-y-4">
                     <BentoCard className="p-6">

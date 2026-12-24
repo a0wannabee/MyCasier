@@ -4,6 +4,7 @@ namespace App\Actions\Inventory;
 
 use App\Models\AuditLog;
 use App\Models\Product;
+use App\Models\ProductAlias;
 use App\Models\ProductUnit;
 use App\Models\StockMovement;
 use App\Models\StockReceipt;
@@ -46,6 +47,7 @@ class CommitStockReceiptAction
                 'status' => 'committed',
                 'has_price_or_cost_alert' => false,
                 'source_file_path' => $payload['source_file_path'] ?? null,
+                'ai_raw_extraction' => $payload['ai_raw_extraction'] ?? null,
                 'total_amount' => '0.00',
                 'notes' => $payload['notes'] ?? null,
                 'created_by' => $actor->id,
@@ -260,6 +262,38 @@ class CommitStockReceiptAction
                     'sell_price_changed' => $sellPriceChanged,
                     'unit_sell_price_updates' => $recordedUnitUpdates !== [] ? $recordedUnitUpdates : null,
                 ]);
+
+                // Automatic Product Alias Learning for AI Receipt items (rules.md §3.2)
+                $rawOcrText = isset($itemInput['raw_ocr_text']) ? trim((string) $itemInput['raw_ocr_text']) : '';
+                if ($rawOcrText !== '') {
+                    $normalizedAlias = ProductAlias::normalize($rawOcrText);
+                    if ($normalizedAlias !== '') {
+                        $existingAlias = ProductAlias::query()
+                            ->where('store_id', $storeId)
+                            ->where('supplier_id', $receipt->supplier_id)
+                            ->where('alias_normalized', $normalizedAlias)
+                            ->first();
+
+                        if ($existingAlias) {
+                            $existingAlias->update([
+                                'product_id' => $product->id,
+                                'product_unit_id' => $buyUnit->id,
+                                'raw_unit_hint' => $itemInput['raw_unit_hint'] ?? $existingAlias->raw_unit_hint,
+                                'usage_count' => $existingAlias->usage_count + 1,
+                            ]);
+                        } else {
+                            ProductAlias::query()->create([
+                                'store_id' => $storeId,
+                                'supplier_id' => $receipt->supplier_id,
+                                'alias_normalized' => $normalizedAlias,
+                                'raw_unit_hint' => $itemInput['raw_unit_hint'] ?? null,
+                                'product_id' => $product->id,
+                                'product_unit_id' => $buyUnit->id,
+                                'usage_count' => 1,
+                            ]);
+                        }
+                    }
+                }
 
                 // Immutable stock movement ledger row
                 StockMovement::query()->create([

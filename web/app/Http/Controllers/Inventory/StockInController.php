@@ -6,28 +6,41 @@ use App\Actions\Inventory\CommitStockReceiptAction;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\ProductResource;
 use App\Http\Resources\StockReceiptResource;
+use App\Models\AuditLog;
+use App\Models\Category;
 use App\Models\Product;
+use App\Models\ProductAlias;
+use App\Models\ProductUnit;
 use App\Models\StockMovement;
 use App\Models\StockReceipt;
 use App\Models\Supplier;
 use App\Models\Unit;
 use App\Models\User;
 use App\Services\LocalExcelFallbackParser;
+use App\Services\ReceiptVisionService;
 use App\Services\RustEngineClient;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class StockInController extends Controller
 {
-    public function index(Request $request, RustEngineClient $rustEngine): Response
-    {
-        $canViewCost = (bool) $request->user()?->canViewHistoricalCost();
+    public function index(
+        Request $request,
+        RustEngineClient $rustEngine,
+        ReceiptVisionService $visionService,
+    ): Response {
+        /** @var User $user */
+        $user = $request->user();
+        $canViewCost = $user->canViewHistoricalCost();
 
         $products = Product::query()
             ->with(['category', 'baseUnit', 'productUnits.unit'])
@@ -72,11 +85,14 @@ class StockInController extends Controller
 
         return Inertia::render('Inventory/StockIn', [
             'products' => ProductResource::collection($products)->resolve($request),
+            'categories' => Category::query()->orderBy('sort_order')->orderBy('name')->get(['id', 'name']),
             'suppliers' => Supplier::query()->orderBy('name')->get(['id', 'name', 'phone']),
             'units' => Unit::query()->orderBy('code')->get(['id', 'code', 'name', 'allow_decimal']),
             'recentReceipts' => StockReceiptResource::collection($recentReceipts)->resolve($request),
             'recentMovements' => $recentMovements,
             'rustHealth' => $rustEngine->health(),
+            'aiConfig' => $visionService->publicConfigSummary($user->store_id),
+            'aliasesCount' => ProductAlias::query()->count(),
         ]);
     }
 
@@ -93,9 +109,13 @@ class StockInController extends Controller
             'invoice_date' => ['required', 'date'],
             'notes' => ['nullable', 'string', 'max:1000'],
             'source_file_path' => ['nullable', 'string', 'max:255'],
+            'ai_raw_extraction' => ['nullable', 'array'],
             'items' => ['required', 'array', 'min:1'],
             'items.*.product_id' => ['required', 'integer', Rule::exists('products', 'id')->where('store_id', $storeId)],
             'items.*.product_unit_id' => ['required', 'integer', Rule::exists('product_units', 'id')->where('store_id', $storeId)],
+            'items.*.raw_ocr_text' => ['nullable', 'string', 'max:255'],
+            'items.*.raw_unit_hint' => ['nullable', 'string', 'max:30'],
+            'items.*.ai_confidence' => ['nullable', 'numeric', 'min:0', 'max:1'],
             'items.*.qty_input' => ['required', 'numeric', 'gt:0'],
             'items.*.conversion_factor' => ['required', 'numeric', 'gt:0'],
             'items.*.save_conversion_as_default' => ['boolean'],
@@ -230,5 +250,138 @@ class StockInController extends Controller
             }
             fclose($out);
         }, 200, $headers);
+    }
+
+    public function extractAiReceipt(
+        Request $request,
+        ReceiptVisionService $visionService,
+    ): JsonResponse {
+        /** @var User $user */
+        $user = $request->user();
+
+        $validated = $request->validate([
+            'photo' => ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:12288'],
+            'supplier_id' => ['nullable', 'integer', Rule::exists('suppliers', 'id')->where('store_id', $user->store_id)],
+            'demo_mode' => ['nullable', 'boolean'],
+        ]);
+
+        $storedRelativePath = $request->file('photo')?->store('receipts', 'local');
+        if (! $storedRelativePath) {
+            return response()->json(['message' => 'Gagal menyimpan foto nota.'], 422);
+        }
+
+        $result = $visionService->extract(
+            storeId: $user->store_id,
+            storedRelativePath: $storedRelativePath,
+            supplierId: isset($validated['supplier_id']) ? (int) $validated['supplier_id'] : null,
+            demoMode: (bool) ($validated['demo_mode'] ?? false),
+        );
+
+        $imagePath = (string) ($result['archived_webp_path'] ?? $storedRelativePath);
+        [$folder, $filename] = explode('/', str_replace('\\', '/', $imagePath), 2) + ['receipts', basename($imagePath)];
+
+        return response()->json([
+            ...$result,
+            'image_url' => route('stock-in.receipt-image', ['folder' => $folder, 'filename' => $filename]),
+        ]);
+    }
+
+    public function quickCreateProduct(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $storeId = $user->store_id;
+
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:200'],
+            'sku' => ['nullable', 'string', 'max:60', Rule::unique('products', 'sku')->where('store_id', $storeId)],
+            'category_id' => ['nullable', 'integer', Rule::exists('categories', 'id')->where('store_id', $storeId)],
+            'base_unit_id' => ['required', 'integer', Rule::exists('units', 'id')->where('store_id', $storeId)],
+            'base_sell_price' => ['required', 'numeric', 'min:0'],
+            'packaging_unit_id' => ['nullable', 'integer', Rule::exists('units', 'id')->where('store_id', $storeId)],
+            'packaging_conversion' => ['nullable', 'numeric', 'gt:0'],
+            'packaging_sell_price' => ['nullable', 'numeric', 'min:0'],
+        ]);
+
+        $product = DB::transaction(function () use ($validated, $user, $storeId, $request): Product {
+            $sku = ! empty($validated['sku'])
+                ? strtoupper(trim((string) $validated['sku']))
+                : 'PRD-'.strtoupper(Str::random(6));
+
+            $product = Product::query()->create([
+                'store_id' => $storeId,
+                'category_id' => $validated['category_id'] ?? null,
+                'base_unit_id' => (int) $validated['base_unit_id'],
+                'sku' => $sku,
+                'name' => trim((string) $validated['name']),
+                'stock_qty' => '0.0000',
+                'min_stock_qty' => '5.0000',
+                'avg_cost' => '0.0000',
+                'last_buy_cost' => '0.0000',
+                'is_pinned_pos' => false,
+                'allow_negative_stock' => false,
+                'is_active' => true,
+            ]);
+
+            ProductUnit::query()->create([
+                'store_id' => $storeId,
+                'product_id' => $product->id,
+                'unit_id' => (int) $validated['base_unit_id'],
+                'is_base' => true,
+                'conversion_factor' => '1.0000',
+                'barcode' => null,
+                'sell_price' => (string) $validated['base_sell_price'],
+                'is_default_pos_unit' => true,
+            ]);
+
+            if (
+                ! empty($validated['packaging_unit_id'])
+                && (int) $validated['packaging_unit_id'] !== (int) $validated['base_unit_id']
+                && ! empty($validated['packaging_conversion'])
+            ) {
+                ProductUnit::query()->create([
+                    'store_id' => $storeId,
+                    'product_id' => $product->id,
+                    'unit_id' => (int) $validated['packaging_unit_id'],
+                    'is_base' => false,
+                    'conversion_factor' => (string) $validated['packaging_conversion'],
+                    'barcode' => null,
+                    'sell_price' => (string) ($validated['packaging_sell_price'] ?? 0),
+                    'is_default_pos_unit' => false,
+                ]);
+            }
+
+            AuditLog::record(
+                storeId: $storeId,
+                eventType: 'product.quick_created_from_ai',
+                actorId: $user->id,
+                auditableType: Product::class,
+                auditableId: $product->id,
+                newValues: ['sku' => $product->sku, 'name' => $product->name],
+                ipAddress: $request->ip(),
+            );
+
+            return $product->load(['category', 'baseUnit', 'productUnits.unit']);
+        });
+
+        return response()->json([
+            'product' => (new ProductResource($product))->resolve($request),
+        ], 201);
+    }
+
+    public function showReceiptImage(string $folder, string $filename): BinaryFileResponse
+    {
+        if (! in_array($folder, ['receipts', 'receipts-webp'], true)) {
+            abort(404);
+        }
+
+        $safeName = basename($filename);
+        $relative = "{$folder}/{$safeName}";
+
+        if (! Storage::disk('local')->exists($relative)) {
+            abort(404);
+        }
+
+        return response()->file(Storage::disk('local')->path($relative));
     }
 }
