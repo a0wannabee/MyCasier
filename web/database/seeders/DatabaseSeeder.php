@@ -196,5 +196,159 @@ class DatabaseSeeder extends Seeder
                 ['payload' => $payload, 'updated_by' => $superAdmin->id]
             );
         }
+
+        // 8. Starter Supplier & Demo Multi-Unit Products (Day 2 Catalog Ready)
+        DB::table('suppliers')->updateOrInsert(
+            ['store_id' => $store->id, 'name' => 'Agen Sembako Makmur'],
+            [
+                'phone' => '0812-3456-7890',
+                'address' => 'Pasar Induk Blok B-14',
+                'notes' => 'Pengiriman rutin setiap Senin & Kamis',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]
+        );
+
+        $unitIds = DB::table('units')
+            ->where('store_id', $store->id)
+            ->pluck('id', 'code');
+
+        $categoryIds = DB::table('categories')
+            ->where('store_id', $store->id)
+            ->pluck('id', 'name');
+
+        if (isset($unitIds['pcs'], $unitIds['pack'], $unitIds['dus'], $unitIds['kg'], $unitIds['ons'])) {
+            // Produk 1: Indomie Goreng Multi-Satuan (pcs / pack 10 / dus 40)
+            $indomieId = DB::table('products')->where('store_id', $store->id)->where('sku', 'IDM-GRG-01')->value('id');
+            if (! $indomieId) {
+                $indomieId = DB::table('products')->insertGetId([
+                    'store_id' => $store->id,
+                    'category_id' => $categoryIds['Makanan Instan'] ?? null,
+                    'base_unit_id' => $unitIds['pcs'],
+                    'sku' => 'IDM-GRG-01',
+                    'name' => 'Indomie Goreng Original',
+                    'stock_qty' => '120.0000',
+                    'min_stock_qty' => '20.0000',
+                    'avg_cost' => '2960.0000',
+                    'last_buy_cost' => '3000.0000',
+                    'is_pinned_pos' => true,
+                    'allow_negative_stock' => false,
+                    'is_active' => true,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+
+                DB::table('product_units')->insert([
+                    [
+                        'store_id' => $store->id,
+                        'product_id' => $indomieId,
+                        'unit_id' => $unitIds['pcs'],
+                        'is_base' => true,
+                        'conversion_factor' => '1.0000',
+                        'barcode' => '089686010947',
+                        'sell_price' => '3500.00',
+                        'is_default_pos_unit' => true,
+                    ],
+                    [
+                        'store_id' => $store->id,
+                        'product_id' => $indomieId,
+                        'unit_id' => $unitIds['pack'],
+                        'is_base' => false,
+                        'conversion_factor' => '10.0000',
+                        'barcode' => '089686010948',
+                        'sell_price' => '33500.00',
+                        'is_default_pos_unit' => false,
+                    ],
+                    [
+                        'store_id' => $store->id,
+                        'product_id' => $indomieId,
+                        'unit_id' => $unitIds['dus'],
+                        'is_base' => false,
+                        'conversion_factor' => '40.0000',
+                        'barcode' => '089686010949',
+                        'sell_price' => '128000.00',
+                        'is_default_pos_unit' => false,
+                    ],
+                ]);
+            }
+
+            // Produk 2: Beras Ramos Curah (kg desimal & ons)
+            $berasId = DB::table('products')->where('store_id', $store->id)->where('sku', 'BRS-RMS-01')->value('id');
+            if (! $berasId) {
+                $berasId = DB::table('products')->insertGetId([
+                    'store_id' => $store->id,
+                    'category_id' => $categoryIds['Sembako & Curah'] ?? null,
+                    'base_unit_id' => $unitIds['kg'],
+                    'sku' => 'BRS-RMS-01',
+                    'name' => 'Beras Ramos Super Curah',
+                    'stock_qty' => '48.5000',
+                    'min_stock_qty' => '10.0000',
+                    'avg_cost' => '13200.0000',
+                    'last_buy_cost' => '13500.0000',
+                    'is_pinned_pos' => true,
+                    'allow_negative_stock' => false,
+                    'is_active' => true,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+
+                DB::table('product_units')->insert([
+                    [
+                        'store_id' => $store->id,
+                        'product_id' => $berasId,
+                        'unit_id' => $unitIds['kg'],
+                        'is_base' => true,
+                        'conversion_factor' => '1.0000',
+                        'barcode' => null,
+                        'sell_price' => '15000.00',
+                        'is_default_pos_unit' => true,
+                    ],
+                    [
+                        'store_id' => $store->id,
+                        'product_id' => $berasId,
+                        'unit_id' => $unitIds['ons'],
+                        'is_base' => false,
+                        'conversion_factor' => '0.1000',
+                        'barcode' => null,
+                        'sell_price' => '1600.00',
+                        'is_default_pos_unit' => false,
+                    ],
+                ]);
+            }
+
+            // Produk 3: Telur Ayam Negeri (kg desimal — fluktuatif)
+            $telurId = DB::table('products')->where('store_id', $store->id)->where('sku', 'TLR-AYM-01')->value('id');
+            if (! $telurId) {
+                $telurId = DB::table('products')->insertGetId([
+                    'store_id' => $store->id,
+                    'category_id' => $categoryIds['Sembako & Curah'] ?? null,
+                    'base_unit_id' => $unitIds['kg'],
+                    'sku' => 'TLR-AYM-01',
+                    'name' => 'Telur Ayam Negeri',
+                    'stock_qty' => '25.2500',
+                    'min_stock_qty' => '5.0000',
+                    'avg_cost' => '25500.0000',
+                    'last_buy_cost' => '26000.0000',
+                    'is_pinned_pos' => true,
+                    'allow_negative_stock' => false,
+                    'is_active' => true,
+                    'created_at' => now(),
+                    'updated_at' => now(),
+                ]);
+
+                DB::table('product_units')->insert([
+                    [
+                        'store_id' => $store->id,
+                        'product_id' => $telurId,
+                        'unit_id' => $unitIds['kg'],
+                        'is_base' => true,
+                        'conversion_factor' => '1.0000',
+                        'barcode' => null,
+                        'sell_price' => '28500.00',
+                        'is_default_pos_unit' => true,
+                    ],
+                ]);
+            }
+        }
     }
 }

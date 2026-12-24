@@ -1,7 +1,7 @@
 # Status Proyek & Peta Jalan Implementasi — MyCasier
 
-> **Pembaruan Terakhir:** 2026-12-24 (Hari 1 / Milestone 1 Selesai — Lanjut Hari 2)  
-> **Fase Aktif:** Milestone 1 Selesai -> Masuk **Milestone 2 (Auth, Dynamic RBAC, PIN Manajer & Katalog Multi-Satuan)**  
+> **Pembaruan Terakhir:** 2026-12-24 (Hari 2 / Milestone 2 Selesai — Siap Masuk Hari 3)  
+> **Fase Aktif:** Milestone 2 Selesai -> Siap Masuk **Milestone 3 (Stok Masuk Manual, Konfirmasi Kemasan/Harga Jual & Rust Excel Parser)**  
 
 ---
 
@@ -11,9 +11,9 @@
 | :--- | :---: | :--- |
 | **Brainstorming & Audit Arsitektur (v1.2)** | Selesai | Seluruh 16 temuan audit (Kritis, Penting, Minor) & pemangkasan scope MVP telah diterapkan. |
 | **Dokumentasi Fondasi (9 File)** | Selesai | `prd.md`, `architecture.md`, `schema.md`, `design-system.md`, `hardware.md`, `rules.md`, `CLAUDE.md`, `AGENTS.md`, `status.md`. |
-| **Backend Core (`web/` - Laravel 12 + PG17)** | Milestone 1 Selesai | 27 tabel domain, seeder, `RustEngineClient`, tanpa Redis, `phpunit.xml` `:memory:`, 7 tests lulus. |
+| **Backend Core (`web/` - Laravel 12 + PG17)** | Milestone 2 Selesai | Auth, Global Store Scope, Dynamic RBAC, PIN Manajer (rate-limited + audit), CRUD Katalog Multi-Satuan + `ProductResource` anti-bocor HPP, 12 tests lulus. |
 | **Focused Sidecar (`rust-engine/` - Axum)** | Milestone 1 Selesai | Axum `:8081`, constant-time `X-Internal-Token`, `/internal/v1/health`, DTO Hari 3–4, `Dockerfile` & `docker-compose.dev.yml`. |
-| **Frontend & Browser ESC/POS (React 19 TS)** | Milestone 1 Selesai | `AppShell` Soft Bento v1.5, logo tema MyCasier, font `.woff2` *self-hosted*, halaman `Overview` responsif Light/Dark. |
+| **Frontend & Browser ESC/POS (React 19 TS)** | Milestone 2 Selesai | Login Soft Bento, `ManagerPinModal` 6-digit, `AppShell` berbasis permission, Katalog Multi-Satuan (Produk/Kategori/Satuan/Supplier), & Manajemen Pengguna. |
 | **Paket Deploy Caddy DNS-01 + Cloudflare Tunnel** | Menunggu MVP | Arsitektur HTTPS LAN offline sudah dikunci di `architecture.md` & `hardware.md`. |
 
 ---
@@ -50,9 +50,9 @@
 - [x] Seeder awal (Toko utama, 3 Role, Permission Matrix standar, Satuan dasar) & layout responsif (`AppShell` Soft Bento v1.5 Desktop/Tablet/Mobile + *Light/Dark Mode* + logo tema MyCasier).
 
 #### Milestone 2: Auth, Dynamic RBAC, PIN Manajer & Katalog Multi-Satuan
-- [ ] Login, manajemen user, hashing 6-digit PIN Manajer, & endpoint verifikasi PIN dengan *rate-limiter* + `audit_logs`.
-- [ ] CRUD Kategori, Satuan (`allow_decimal`), Supplier, dan Master Produk (`avg_cost NUMERIC(15,4)`, `last_buy_cost`, `is_pinned_pos`).
-- [ ] Multi-Satuan (`product_units` dengan `store_id` & `UNIQUE(store_id, barcode)`) + isolasi server-side agar seluruh field HPP historis/akumulasi toko (`avg_cost`, `last_buy_cost`, `prev_avg_cost`, `new_avg_cost`, `cogs_snapshot`) tidak pernah dikirim ke `staff` (sementara `net_base_buy_cost` nota yang sedang diinput tetap tersedia saat Stok Masuk).
+- [x] Login, manajemen user, hashing 6-digit PIN Manajer, & endpoint verifikasi PIN dengan *rate-limiter* + `audit_logs`.
+- [x] CRUD Kategori, Satuan (`allow_decimal`), Supplier, dan Master Produk (`avg_cost NUMERIC(15,4)`, `last_buy_cost`, `is_pinned_pos`).
+- [x] Multi-Satuan (`product_units` dengan `store_id` & `UNIQUE(store_id, barcode)`) + isolasi server-side agar seluruh field HPP historis/akumulasi toko (`avg_cost`, `last_buy_cost`, `prev_avg_cost`, `new_avg_cost`, `cogs_snapshot`) tidak pernah dikirim ke `staff` (sementara `net_base_buy_cost` nota yang sedang diinput tetap tersedia saat Stok Masuk).
 
 #### Milestone 3: Tiga Jalur Stok Masuk + Konfirmasi Isi Kemasan & Harga Jual Real-Time
 - [ ] Stok Masuk Manual + konfirmasi isi per kemasan (`save_conversion_as_default = FALSE`, wajib konfirmasi ulang harga jual kemasan bila dicentang `TRUE` & rasio berubah) + kalkulator `net_base_buy_cost` -> konfirmasi/ubah Harga Jual tanpa blokir PIN, tercatat di `stock_receipt_items` & `audit_logs`.

@@ -8,6 +8,8 @@ use App\Models\Store;
 use App\Models\User;
 use App\Services\RustEngineClient;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Inertia\Inertia;
@@ -46,8 +48,12 @@ class OverviewController extends Controller
         'audit_logs',
     ];
 
-    public function index(RustEngineClient $rustEngine): Response
+    public function index(Request $request, RustEngineClient $rustEngine): Response|RedirectResponse
     {
+        if (! $request->user()?->hasPermission('finance.view_dashboard')) {
+            return redirect()->route('pos');
+        }
+
         $installedDomainTables = collect(self::DOMAIN_TABLES)
             ->filter(fn (string $table): bool => Schema::hasTable($table))
             ->count();
