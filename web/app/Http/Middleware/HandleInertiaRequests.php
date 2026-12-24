@@ -20,8 +20,8 @@ class HandleInertiaRequests extends Middleware
      */
     public function share(Request $request): array
     {
-        $store = Store::query()->where('is_active', true)->first();
-        $user = $request->user()?->loadMissing('role');
+        $user = $request->user()?->loadMissing(['role', 'store']);
+        $store = $user?->store ?? Store::query()->where('is_active', true)->first();
 
         return [
             ...parent::share($request),
@@ -39,7 +39,13 @@ class HandleInertiaRequests extends Middleware
                     'username' => $user->username,
                     'role' => $user->role?->slug,
                     'roleName' => $user->role?->name,
+                    'canViewCost' => $user->canViewHistoricalCost(),
                 ] : null,
+                'permissions' => $user ? $user->permissionSlugs() : [],
+            ],
+            'flash' => [
+                'success' => fn () => $request->session()->get('success'),
+                'error' => fn () => $request->session()->get('error'),
             ],
             'currentRoute' => $request->route()?->getName() ?? 'overview',
         ];

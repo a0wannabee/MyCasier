@@ -128,7 +128,7 @@ class DayOneFoundationTest extends TestCase
             'unit_id' => $unit1Id,
             'is_base' => true,
             'conversion_factor' => 1,
-            'barcode' => '089686010947',
+            'barcode' => '9998887776661',
             'sell_price' => 3500,
         ]);
         DB::table('product_units')->insert([
@@ -137,11 +137,14 @@ class DayOneFoundationTest extends TestCase
             'unit_id' => $unit2Id,
             'is_base' => true,
             'conversion_factor' => 1,
-            'barcode' => '089686010947',
+            'barcode' => '9998887776661',
             'sell_price' => 3600,
         ]);
 
-        $this->assertDatabaseCount('product_units', 2);
+        $this->assertSame(
+            2,
+            DB::table('product_units')->where('barcode', '9998887776661')->count()
+        );
 
         // Barcode duplikat di toko yang SAMA harus gagal constraint
         $unit1PackId = DB::table('units')->where('store_id', $store1->id)->where('code', 'pack')->value('id');
@@ -152,7 +155,7 @@ class DayOneFoundationTest extends TestCase
             'unit_id' => $unit1PackId,
             'is_base' => false,
             'conversion_factor' => 10,
-            'barcode' => '089686010947',
+            'barcode' => '9998887776661',
             'sell_price' => 33500,
         ]);
     }
@@ -202,7 +205,10 @@ class DayOneFoundationTest extends TestCase
             ], 200),
         ]);
 
-        $this->get('/')
+        $admin = User::query()->where('username', 'superadmin')->firstOrFail();
+
+        $this->actingAs($admin)
+            ->get('/')
             ->assertStatus(200)
             ->assertInertia(fn (Assert $page) => $page
                 ->component('Overview')

@@ -1,15 +1,71 @@
 <?php
 
+use App\Http\Controllers\Admin\UserManagementController;
+use App\Http\Controllers\Auth\AuthController;
+use App\Http\Controllers\Catalog\CategoryController;
+use App\Http\Controllers\Catalog\ProductController;
+use App\Http\Controllers\Catalog\SupplierController;
+use App\Http\Controllers\Catalog\UnitController;
 use App\Http\Controllers\OverviewController;
 use Illuminate\Support\Facades\Route;
 
-Route::get('/', [OverviewController::class, 'index'])->name('overview');
-Route::get('/api/system/rust-health', [OverviewController::class, 'rustHealth'])->name('system.rust-health');
+// Guest routes
+Route::middleware('guest')->group(function (): void {
+    Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
+    Route::post('/login', [AuthController::class, 'login'])->name('login.attempt');
+});
 
-// Preview placeholder routes for Day 1 AppShell navigation (implemented on Days 2-7)
-Route::get('/pos', [OverviewController::class, 'modulePreview'])->defaults('module', 'pos')->name('pos');
-Route::get('/stock-in', [OverviewController::class, 'modulePreview'])->defaults('module', 'stock-in')->name('stock-in');
-Route::get('/products', [OverviewController::class, 'modulePreview'])->defaults('module', 'products')->name('products');
-Route::get('/kasbon', [OverviewController::class, 'modulePreview'])->defaults('module', 'kasbon')->name('kasbon');
-Route::get('/finance', [OverviewController::class, 'modulePreview'])->defaults('module', 'finance')->name('finance');
-Route::get('/settings', [OverviewController::class, 'modulePreview'])->defaults('module', 'settings')->name('settings');
+// Authenticated routes
+Route::middleware('auth')->group(function (): void {
+    Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
+    Route::post('/api/auth/verify-pin', [AuthController::class, 'verifyPin'])->name('auth.verify-pin');
+
+    Route::get('/', [OverviewController::class, 'index'])->name('overview');
+    Route::get('/api/system/rust-health', [OverviewController::class, 'rustHealth'])->name('system.rust-health');
+
+    // Catalog & Multi-Unit Management (Day 2)
+    Route::middleware('permission:products.manage')->group(function (): void {
+        Route::get('/products', [ProductController::class, 'index'])->name('products');
+        Route::post('/products', [ProductController::class, 'store'])->name('products.store');
+        Route::put('/products/{product}', [ProductController::class, 'update'])->name('products.update');
+        Route::post('/products/{product}/toggle-pin', [ProductController::class, 'togglePin'])->name('products.toggle-pin');
+        Route::delete('/products/{product}', [ProductController::class, 'destroy'])->name('products.destroy');
+
+        Route::post('/categories', [CategoryController::class, 'store'])->name('categories.store');
+        Route::put('/categories/{category}', [CategoryController::class, 'update'])->name('categories.update');
+        Route::delete('/categories/{category}', [CategoryController::class, 'destroy'])->name('categories.destroy');
+
+        Route::post('/units', [UnitController::class, 'store'])->name('units.store');
+        Route::put('/units/{unit}', [UnitController::class, 'update'])->name('units.update');
+        Route::delete('/units/{unit}', [UnitController::class, 'destroy'])->name('units.destroy');
+
+        Route::post('/suppliers', [SupplierController::class, 'store'])->name('suppliers.store');
+        Route::put('/suppliers/{supplier}', [SupplierController::class, 'update'])->name('suppliers.update');
+        Route::delete('/suppliers/{supplier}', [SupplierController::class, 'destroy'])->name('suppliers.destroy');
+    });
+
+    // POS & Kasbon (Days 5-6)
+    Route::middleware('permission:pos.access')->group(function (): void {
+        Route::get('/pos', [OverviewController::class, 'modulePreview'])->defaults('module', 'pos')->name('pos');
+        Route::get('/kasbon', [OverviewController::class, 'modulePreview'])->defaults('module', 'kasbon')->name('kasbon');
+    });
+
+    // Stock-In & AI Receipt (Days 3-4)
+    Route::middleware('permission:inventory.stock_in')->group(function (): void {
+        Route::get('/stock-in', [OverviewController::class, 'modulePreview'])->defaults('module', 'stock-in')->name('stock-in');
+    });
+
+    // Finance Macro Dashboard — STRICTLY BLOCKED (403) FOR STAFF
+    Route::middleware('permission:finance.view_dashboard')->group(function (): void {
+        Route::get('/finance', [OverviewController::class, 'modulePreview'])->defaults('module', 'finance')->name('finance');
+    });
+
+    // Super Admin Users & Settings — STRICTLY BLOCKED (403) FOR STAFF & MANAGER
+    Route::middleware('permission:admin.settings')->group(function (): void {
+        Route::get('/users', [UserManagementController::class, 'index'])->name('users');
+        Route::post('/users', [UserManagementController::class, 'store'])->name('users.store');
+        Route::put('/users/{managedUser}', [UserManagementController::class, 'update'])->name('users.update');
+
+        Route::get('/settings', [OverviewController::class, 'modulePreview'])->defaults('module', 'settings')->name('settings');
+    });
+});
