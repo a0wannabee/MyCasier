@@ -205,6 +205,46 @@ export interface ExcelPreviewResponse {
     source_file_path: string;
 }
 
+export interface AiCandidateProduct {
+    product_id: number;
+    product_name: string;
+    sku: string;
+    score: number;
+}
+
+export interface AiExtractedItem {
+    raw_ocr_text: string;
+    qty_input: string;
+    raw_unit: string | null;
+    unit_buy_price: string;
+    line_discount: string;
+    subtotal: string;
+    matched_product_id: number | null;
+    matched_product_name: string | null;
+    matched_product_unit_id: number | null;
+    matched_unit_code: string | null;
+    confidence_score: number;
+    match_status: 'exact_alias' | 'high_confidence' | 'needs_review' | 'new_product';
+    top_candidates: AiCandidateProduct[];
+}
+
+export interface AiExtractionResponse {
+    engine: string;
+    archived_webp_path: string;
+    image_url: string;
+    supplier_name: string | null;
+    supplier_invoice_no: string | null;
+    invoice_date: string | null;
+    items: AiExtractedItem[];
+    raw_extraction: Record<string, unknown>;
+}
+
+export interface AiConfigSummary {
+    provider: string;
+    model: string;
+    has_api_key: boolean;
+}
+
 export interface SharedPageProps {
     appName: string;
     store: StoreSummary | null;

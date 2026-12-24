@@ -1,7 +1,7 @@
 # Status Proyek & Peta Jalan Implementasi — MyCasier
 
-> **Pembaruan Terakhir:** 2026-12-24 (Hari 3 Selesai — Lanjut Hari 4 Vision AI Nota)  
-> **Fase Aktif:** Milestone 3 (Bagian 1: Manual & Excel) Selesai -> Masuk **Hari 4 (Vision AI Foto Nota & Alias Learning)**  
+> **Pembaruan Terakhir:** 2026-12-24 (Hari 4 / Milestone 3 Selesai — Lanjut Hari 5 POS Kasir)  
+> **Fase Aktif:** Milestone 3 Selesai -> Masuk **Milestone 4 / Hari 5 (Terminal Kasir POS, Shift Laci, Checkout Idempoten & Browser ESC/POS)**  
 
 ---
 
@@ -11,9 +11,9 @@
 | :--- | :---: | :--- |
 | **Brainstorming & Audit Arsitektur (v1.2)** | Selesai | Seluruh 16 temuan audit (Kritis, Penting, Minor) & pemangkasan scope MVP telah diterapkan. |
 | **Dokumentasi Fondasi (9 File)** | Selesai | `prd.md`, `architecture.md`, `schema.md`, `design-system.md`, `hardware.md`, `rules.md`, `CLAUDE.md`, `AGENTS.md`, `status.md`. |
-| **Backend Core (`web/` - Laravel 12 + PG17)** | Hari 3 Selesai | Auth, RBAC, PIN Manajer, Katalog Multi-Satuan, `CommitStockReceiptAction` (HPP 4 desimal `BigDecimal` + proteksi konversi), & Excel preview/fallback; 18 tests lulus. |
-| **Focused Sidecar (`rust-engine/` - Axum)** | Hari 3 Selesai | Axum `:8081`, `X-Internal-Token`, `/health`, & streaming Excel parser (`calamine` + `csv` + `rust_decimal`) + unit tests. |
-| **Frontend & Browser ESC/POS (React 19 TS)** | Hari 3 Selesai | Soft Bento v1.5, Login, PIN Modal, Katalog Multi-Satuan, & halaman Stok Masuk (`<StockInRowPricingConfirm />`, Excel Mapper, Riwayat Mutasi). |
+| **Backend Core (`web/` - Laravel 12 + PG17)** | Hari 4 Selesai | Auth, RBAC, PIN Manajer, Katalog Multi-Satuan, Stok Masuk Manual/Excel/AI Nota (`ReceiptVisionService`, `ProductAlias` learning, Quick Product); 22 tests lulus. |
+| **Focused Sidecar (`rust-engine/` - Axum)** | Hari 4 Selesai | Axum `:8081`, `X-Internal-Token`, `/health`, Excel (`calamine`), & Vision AI Nota (`.webp` enhancer, Gemini/OpenAI, fuzzy matcher) + unit tests. |
+| **Frontend & Browser ESC/POS (React 19 TS)** | Hari 4 Selesai | Soft Bento v1.5, Login, PIN Modal, Katalog Multi-Satuan, & Stok Masuk 3 jalur termasuk Zoomable AI Receipt Review & Quick Create Produk. |
 | **Paket Deploy Caddy DNS-01 + Cloudflare Tunnel** | Menunggu MVP | Arsitektur HTTPS LAN offline sudah dikunci di `architecture.md` & `hardware.md`. |
 
 ---
@@ -58,7 +58,7 @@
 - [x] Stok Masuk Manual + konfirmasi isi per kemasan (`save_conversion_as_default = FALSE`, wajib konfirmasi ulang harga jual kemasan bila dicentang `TRUE` & rasio berubah) + kalkulator `net_base_buy_cost` -> konfirmasi/ubah Harga Jual tanpa blokir PIN, tercatat di `stock_receipt_items` & `audit_logs`.
 - [x] Kalkulasi HPP *Moving Average* 4 desimal atomik (`lockForUpdate`) + `stock_movements`.
 - [x] Endpoint Rust `/internal/v1/excel/parse` (`calamine`) + Form Pemetaan Kolom Excel & Preview Commit.
-- [ ] Endpoint Rust `/internal/v1/receipt-ocr/process` (optimasi `.webp` + `gemini-3.8-flash` / `gemini-3.5-flash-lite` + pencocokan `product_aliases` & *fuzzy matching*) + Layar Review Interaktif HP/Desktop lengkap dengan konfirmasi isi kemasan & harga jual.
+- [x] Endpoint Rust `/internal/v1/receipt-ocr/process` (optimasi `.webp` + `gemini-3.8-flash` / `gemini-3.5-flash-lite` + pencocokan `product_aliases` & *fuzzy matching*) + Layar Review Interaktif HP/Desktop lengkap dengan konfirmasi isi kemasan & harga jual.
 
 #### Milestone 4: POS Idempoten, Shift Laci, Kasbon, & Retur Sebagian
 - [ ] Modul Buka Shift, Kas Masuk/Keluar Laci, & Tutup Shift menggunakan rumus SQL eksak Seksi 5.6 `schema.md`.

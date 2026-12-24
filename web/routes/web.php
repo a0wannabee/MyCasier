@@ -57,6 +57,11 @@ Route::middleware('auth')->group(function (): void {
         Route::post('/stock-in', [StockInController::class, 'store'])->name('stock-in.store');
         Route::post('/stock-in/excel-preview', [StockInController::class, 'previewExcel'])->name('stock-in.excel-preview');
         Route::get('/stock-in/excel-template', [StockInController::class, 'downloadExcelTemplate'])->name('stock-in.excel-template');
+        Route::post('/stock-in/ai-extract', [StockInController::class, 'extractAiReceipt'])->name('stock-in.ai-extract');
+        Route::post('/stock-in/quick-product', [StockInController::class, 'quickCreateProduct'])->name('stock-in.quick-product');
+        Route::get('/stock-in/receipt-image/{folder}/{filename}', [StockInController::class, 'showReceiptImage'])
+            ->where('folder', 'receipts|receipts-webp')
+            ->name('stock-in.receipt-image');
     });
 
     // Finance Macro Dashboard — STRICTLY BLOCKED (403) FOR STAFF

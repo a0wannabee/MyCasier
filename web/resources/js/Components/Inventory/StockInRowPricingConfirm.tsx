@@ -6,6 +6,9 @@ export interface StockInDraftItem {
     localKey: string;
     product_id: number;
     product_unit_id: number;
+    raw_ocr_text?: string | null;
+    raw_unit_hint?: string | null;
+    ai_confidence?: number | null;
     qty_input: string;
     conversion_factor: string;
     save_conversion_as_default: boolean;
