@@ -124,6 +124,7 @@ Route::middleware('auth')->group(function (): void {
         Route::put('/settings/inventory-rules', [SettingsController::class, 'updateInventoryRules'])->name('settings.inventory-rules');
         Route::post('/settings/qris', [SettingsController::class, 'updateQris'])->name('settings.qris');
         Route::put('/settings/ai-vision', [SettingsController::class, 'updateAiVision'])->name('settings.ai-vision');
+        Route::post('/settings/ai-vision/test', [SettingsController::class, 'testAiVision'])->name('settings.ai-vision.test');
         Route::put('/settings/rbac', [SettingsController::class, 'updateRbac'])->name('settings.rbac');
         Route::get('/settings/backup-download', [SettingsController::class, 'downloadBackup'])->name('settings.backup');
     });

@@ -14,6 +14,7 @@ use Carbon\CarbonImmutable;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -201,7 +202,8 @@ class DaySevenFinanceQrisSettingsTest extends TestCase
 
         $this->actingAs($superAdmin)->put('/settings/ai-vision', [
             'provider' => 'gemini',
-            'model' => 'gemini-3.8-flash',
+            'model' => 'gemini-2.5-flash',
+            'custom_prompt' => 'IDM = Indomie Goreng',
             'api_key' => 'AIzaSy-SUPER-SECRET-TEST-KEY',
         ])->assertRedirect();
 
@@ -213,6 +215,33 @@ class DaySevenFinanceQrisSettingsTest extends TestCase
         $encrypted = (string) ($setting->payload['api_key_encrypted'] ?? '');
         $this->assertNotSame('AIzaSy-SUPER-SECRET-TEST-KEY', $encrypted);
         $this->assertSame('AIzaSy-SUPER-SECRET-TEST-KEY', Crypt::decryptString($encrypted));
+        $this->assertSame('IDM = Indomie Goreng', $setting->payload['custom_prompt'] ?? null);
+
+        // Live API Key Connection Tester verifies stored encrypted key & lists available models
+        Http::fake([
+            'generativelanguage.googleapis.com/v1beta/models*' => Http::response([
+                'models' => [
+                    [
+                        'name' => 'models/gemini-2.5-flash',
+                        'supportedGenerationMethods' => ['generateContent'],
+                    ],
+                    [
+                        'name' => 'models/gemini-2.5-flash-lite',
+                        'supportedGenerationMethods' => ['generateContent'],
+                    ],
+                ],
+            ], 200),
+        ]);
+
+        $this->actingAs($superAdmin)
+            ->postJson('/settings/ai-vision/test', [
+                'provider' => 'gemini',
+                'model' => 'gemini-2.5-flash',
+            ])
+            ->assertOk()
+            ->assertJsonPath('ok', true)
+            ->assertJsonPath('model_valid', true)
+            ->assertJsonPath('available_models.0', 'gemini-2.5-flash');
 
         // Raw key must NEVER appear on settings page response
         $pageRes = $this->actingAs($superAdmin)->get('/settings')->assertOk();

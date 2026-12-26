@@ -1,19 +1,28 @@
 import { AppShell } from '@/Layouts/AppShell';
 import { formatReceiptPlainText } from '@/lib/escposEncoder';
-import { cn } from '@/lib/utils';
+import { cn, csrfFetch } from '@/lib/utils';
 import type { ReceiptConfig, TransactionReceipt } from '@/types';
-import { Head, router, useForm } from '@inertiajs/react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
 import {
+    AlertTriangle,
+    ArrowUpRight,
+    Box,
     CheckCircle2,
+    Circle,
     DatabaseBackup,
+    Eye,
+    EyeOff,
+    Loader2,
     Palette,
     Printer,
     QrCode,
     Shield,
     Sparkles,
     Store,
+    Users,
+    Zap,
 } from 'lucide-react';
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 
 interface SettingsPageProps {
     storeProfile: {
@@ -51,7 +60,17 @@ interface SettingsPageProps {
     aiVision: {
         provider: string;
         model: string;
+        custom_prompt?: string;
         has_api_key: boolean;
+    };
+    setupChecklist?: {
+        profile_ready: boolean;
+        ai_key_ready: boolean;
+        qris_ready: boolean;
+        team_ready: boolean;
+        active_users_count: number;
+        catalog_ready: boolean;
+        active_products_count: number;
     };
     roles: Array<{
         id: number;
@@ -74,6 +93,18 @@ const ACCENT_PRESETS = [
     { key: 'berry_retail', name: 'Berry Retail', hex: '#DB2777' },
     { key: 'amber_gold', name: 'Amber Gold', hex: '#D97706' },
 ];
+
+const MODEL_PRESETS: Record<string, Array<{ slug: string; label: string }>> = {
+    gemini: [
+        { slug: 'gemini-2.5-flash', label: 'gemini-2.5-flash (Disarankan)' },
+        { slug: 'gemini-2.5-flash-lite', label: 'gemini-2.5-flash-lite (Hemat Kuota)' },
+        { slug: 'gemini-2.0-flash', label: 'gemini-2.0-flash' },
+    ],
+    openai: [
+        { slug: 'gpt-4o-mini', label: 'gpt-4o-mini (Disarankan)' },
+        { slug: 'gpt-4o', label: 'gpt-4o (Akurasi Tinggi)' },
+    ],
+};
 
 const DEMO_PREVIEW_TX: TransactionReceipt = {
     id: 0,
@@ -135,10 +166,30 @@ export default function AdminSettings({
     inventoryRules,
     qris,
     aiVision,
+    setupChecklist,
     roles,
     permissions,
 }: SettingsPageProps) {
-    const [tab, setTab] = useState<'store' | 'receipt' | 'rules' | 'ai' | 'rbac'>('store');
+    const [tab, setTab] = useState<'store' | 'receipt' | 'rules' | 'ai' | 'rbac'>(() => {
+        if (typeof window !== 'undefined') {
+            const q = new URLSearchParams(window.location.search).get('tab');
+            if (q === 'store' || q === 'receipt' || q === 'rules' || q === 'ai' || q === 'rbac') {
+                return q;
+            }
+        }
+        return setupChecklist && !setupChecklist.ai_key_ready ? 'ai' : 'store';
+    });
+
+    const [showApiKey, setShowApiKey] = useState(false);
+    const [aiTesting, setAiTesting] = useState(false);
+    const [aiTestResult, setAiTestResult] = useState<{
+        ok: boolean;
+        model_valid?: boolean;
+        latency_ms?: number;
+        available_models?: string[];
+        suggested_model?: string;
+        message: string;
+    } | null>(null);
     const [rbacDraft, setRbacDraft] = useState<Record<number, number[]>>(() => {
         const map: Record<number, number[]> = {};
         for (const r of roles) {
@@ -187,8 +238,60 @@ export default function AdminSettings({
         provider: aiVision.provider,
         model: aiVision.model,
         api_key: '',
+        custom_prompt: aiVision.custom_prompt ?? '',
         clear_api_key: false,
     });
+
+    useEffect(() => {
+        aiForm.setData('model', aiVision.model);
+    }, [aiVision.model]);
+
+    const handleTestAiConnection = async () => {
+        if (aiTesting) return;
+        setAiTesting(true);
+        setAiTestResult(null);
+
+        try {
+            const res = await csrfFetch('/settings/ai-vision/test', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    provider: aiForm.data.provider,
+                    model: aiForm.data.model,
+                    api_key: aiForm.data.api_key || null,
+                }),
+            });
+            const json = (await res.json()) as {
+                ok?: boolean;
+                model_valid?: boolean;
+                latency_ms?: number;
+                available_models?: string[];
+                suggested_model?: string;
+                message?: string;
+                errors?: Record<string, string[]>;
+            };
+
+            const firstErr = json.errors ? Object.values(json.errors)[0]?.[0] : null;
+            setAiTestResult({
+                ok: Boolean(res.ok && json.ok),
+                model_valid: json.model_valid,
+                latency_ms: json.latency_ms,
+                available_models: json.available_models,
+                suggested_model: json.suggested_model,
+                message:
+                    firstErr ??
+                    json.message ??
+                    (res.ok ? 'Koneksi berhasil.' : 'Koneksi gagal, periksa API Key.'),
+            });
+        } catch {
+            setAiTestResult({
+                ok: false,
+                message: 'Gagal menghubungi server saat mengetes API Key.',
+            });
+        } finally {
+            setAiTesting(false);
+        }
+    };
 
     const previewReceiptText = useMemo(() => {
         const cfg: ReceiptConfig = {
@@ -254,6 +357,163 @@ export default function AdminSettings({
                     <span>Backup Data (1-Klik JSON)</span>
                 </a>
             </div>
+
+            {/* Live Store Setup Onboarding Checklist */}
+            {setupChecklist && (
+                <div className="bento-card mb-6 p-5">
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <h2 className="text-sm font-bold text-foreground">
+                                Checklist Setup Awal Toko
+                            </h2>
+                            <p className="text-[11px] text-muted-foreground">
+                                Klik salah satu kartu di bawah untuk melengkapi bagian yang belum diatur.
+                            </p>
+                        </div>
+                        <span className="rounded-full bg-primary/12 px-3 py-1 text-xs font-bold text-primary">
+                            {[
+                                setupChecklist.profile_ready,
+                                setupChecklist.ai_key_ready,
+                                setupChecklist.qris_ready,
+                                setupChecklist.team_ready,
+                                setupChecklist.catalog_ready,
+                            ].filter(Boolean).length}
+                            /5 Siap
+                        </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+                        <button
+                            type="button"
+                            onClick={() => setTab('ai')}
+                            className={cn(
+                                'flex items-start gap-2.5 rounded-2xl border p-3 text-left transition-all hover:border-primary/50',
+                                setupChecklist.ai_key_ready
+                                    ? 'border-emerald-500/30 bg-emerald-500/[0.04]'
+                                    : 'border-amber-500/40 bg-amber-500/[0.06]',
+                            )}
+                        >
+                            {setupChecklist.ai_key_ready ? (
+                                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                            ) : (
+                                <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                            )}
+                            <div className="min-w-0">
+                                <p className="text-xs font-bold text-foreground">1. API Key AI Nota</p>
+                                <p className="text-[11px] text-muted-foreground">
+                                    {setupChecklist.ai_key_ready
+                                        ? `Aktif (${aiVision.model})`
+                                        : 'Belum diisi — klik untuk pasang'}
+                                </p>
+                            </div>
+                        </button>
+
+                        <button
+                            type="button"
+                            onClick={() => setTab('store')}
+                            className={cn(
+                                'flex items-start gap-2.5 rounded-2xl border p-3 text-left transition-all hover:border-primary/50',
+                                setupChecklist.profile_ready
+                                    ? 'border-emerald-500/30 bg-emerald-500/[0.04]'
+                                    : 'border-border bg-surface-subtle/70',
+                            )}
+                        >
+                            {setupChecklist.profile_ready ? (
+                                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                            ) : (
+                                <Circle className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+                            )}
+                            <div className="min-w-0">
+                                <p className="text-xs font-bold text-foreground">2. Profil & Kontak</p>
+                                <p className="text-[11px] text-muted-foreground">
+                                    {setupChecklist.profile_ready
+                                        ? 'Nama, alamat & WA siap'
+                                        : 'Isi alamat & nomor WA struk'}
+                                </p>
+                            </div>
+                        </button>
+
+                        <button
+                            type="button"
+                            onClick={() => setTab('rules')}
+                            className={cn(
+                                'flex items-start gap-2.5 rounded-2xl border p-3 text-left transition-all hover:border-primary/50',
+                                setupChecklist.qris_ready
+                                    ? 'border-emerald-500/30 bg-emerald-500/[0.04]'
+                                    : 'border-border bg-surface-subtle/70',
+                            )}
+                        >
+                            {setupChecklist.qris_ready ? (
+                                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                            ) : (
+                                <QrCode className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+                            )}
+                            <div className="min-w-0">
+                                <p className="text-xs font-bold text-foreground">3. QRIS Statis</p>
+                                <p className="text-[11px] text-muted-foreground">
+                                    {setupChecklist.qris_ready
+                                        ? 'Gambar QRIS siap tampil'
+                                        : 'Upload gambar QRIS toko'}
+                                </p>
+                            </div>
+                        </button>
+
+                        <Link
+                            href="/users"
+                            className={cn(
+                                'flex items-start justify-between gap-2 rounded-2xl border p-3 text-left transition-all hover:border-primary/50',
+                                setupChecklist.team_ready
+                                    ? 'border-emerald-500/30 bg-emerald-500/[0.04]'
+                                    : 'border-border bg-surface-subtle/70',
+                            )}
+                        >
+                            <div className="flex items-start gap-2.5 min-w-0">
+                                {setupChecklist.team_ready ? (
+                                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                                ) : (
+                                    <Users className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+                                )}
+                                <div className="min-w-0">
+                                    <p className="text-xs font-bold text-foreground">4. Akun Tim Toko</p>
+                                    <p className="text-[11px] text-muted-foreground">
+                                        {setupChecklist.team_ready
+                                            ? `${setupChecklist.active_users_count} akun aktif`
+                                            : 'Buat akun Manajer & Kasir'}
+                                    </p>
+                                </div>
+                            </div>
+                            <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                        </Link>
+
+                        <Link
+                            href="/products"
+                            className={cn(
+                                'flex items-start justify-between gap-2 rounded-2xl border p-3 text-left transition-all hover:border-primary/50',
+                                setupChecklist.catalog_ready
+                                    ? 'border-emerald-500/30 bg-emerald-500/[0.04]'
+                                    : 'border-border bg-surface-subtle/70',
+                            )}
+                        >
+                            <div className="flex items-start gap-2.5 min-w-0">
+                                {setupChecklist.catalog_ready ? (
+                                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                                ) : (
+                                    <Box className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+                                )}
+                                <div className="min-w-0">
+                                    <p className="text-xs font-bold text-foreground">5. Katalog Produk</p>
+                                    <p className="text-[11px] text-muted-foreground">
+                                        {setupChecklist.catalog_ready
+                                            ? `${setupChecklist.active_products_count} produk aktif`
+                                            : 'Tambah produk / scan nota'}
+                                    </p>
+                                </div>
+                            </div>
+                            <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                        </Link>
+                    </div>
+                </div>
+            )}
 
             {/* Settings Tabs */}
             <div className="mb-5 flex items-center gap-1.5 overflow-x-auto pb-1">
@@ -661,15 +921,23 @@ export default function AdminSettings({
                         e.preventDefault();
                         aiForm.put('/settings/ai-vision', {
                             preserveScroll: true,
-                            onSuccess: () => aiForm.setData('api_key', ''),
+                            onSuccess: () => {
+                                aiForm.setData('api_key', '');
+                                aiForm.setData('clear_api_key', false);
+                            },
                         });
                     }}
-                    className="bento-card max-w-xl space-y-4 p-6"
+                    className="bento-card max-w-2xl space-y-4 p-6"
                 >
-                    <div className="flex items-center justify-between">
-                        <h2 className="text-base font-bold text-foreground">
-                            Konfigurasi Vision AI Pembaca Nota
-                        </h2>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <h2 className="text-base font-bold text-foreground">
+                                Konfigurasi Vision AI Pembaca Nota
+                            </h2>
+                            <p className="text-[11px] text-muted-foreground">
+                                Membaca foto nota belanja cetak maupun tulis tangan, lalu mencocokkannya dengan stok toko.
+                            </p>
+                        </div>
                         {aiVision.has_api_key ? (
                             <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-3 py-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
                                 <CheckCircle2 className="h-3.5 w-3.5" />
@@ -682,12 +950,46 @@ export default function AdminSettings({
                         )}
                     </div>
 
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="rounded-2xl border border-border bg-surface-subtle/70 p-3.5 text-xs text-muted-foreground">
+                        <p className="font-semibold text-foreground">
+                            Cara dapat API Key Google Gemini (Gratis / Pay-as-you-go):
+                        </p>
+                        <ol className="mt-1 list-decimal space-y-0.5 pl-4 text-[11px]">
+                            <li>
+                                Buka{' '}
+                                <a
+                                    href="https://aistudio.google.com/apikey"
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="font-semibold text-primary underline"
+                                >
+                                    aistudio.google.com/apikey
+                                </a>{' '}
+                                lalu klik <strong>Create API key</strong>.
+                            </li>
+                            <li>
+                                Tempel key (`AIzaSy...`) di kolom di bawah, klik{' '}
+                                <strong>Tes Koneksi & Cek Model</strong>, lalu klik{' '}
+                                <strong>Simpan Konfigurasi AI</strong>.
+                            </li>
+                        </ol>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                         <div>
                             <label className="mb-1 block text-xs font-semibold">Provider AI</label>
                             <select
                                 value={aiForm.data.provider}
-                                onChange={(e) => aiForm.setData('provider', e.target.value)}
+                                onChange={(e) => {
+                                    const nextProvider = e.target.value;
+                                    aiForm.setData('provider', nextProvider);
+                                    setAiTestResult(null);
+                                    if (nextProvider === 'openai' && aiForm.data.model.startsWith('gemini')) {
+                                        aiForm.setData('model', 'gpt-4o-mini');
+                                    } else if (nextProvider === 'gemini' && aiForm.data.model.startsWith('gpt')) {
+                                        aiForm.setData('model', 'gemini-2.5-flash');
+                                    }
+                                }}
                                 className="h-10 w-full rounded-xl border border-border bg-surface-subtle px-3 text-xs font-semibold"
                             >
                                 <option value="gemini">Google Gemini (Disarankan)</option>
@@ -695,7 +997,7 @@ export default function AdminSettings({
                             </select>
                         </div>
                         <div>
-                            <label className="mb-1 block text-xs font-semibold">Model Vision</label>
+                            <label className="mb-1 block text-xs font-semibold">Model Vision Aktif</label>
                             <input
                                 type="text"
                                 required
@@ -707,21 +1009,121 @@ export default function AdminSettings({
                     </div>
 
                     <div>
-                        <label className="mb-1 block text-xs font-semibold">
-                            API Key Baru (Disimpan Terenkripsi AES-256)
-                        </label>
-                        <input
-                            type="password"
-                            placeholder={
-                                aiVision.has_api_key
-                                    ? 'Kosongkan untuk mempertahankan API Key saat ini...'
-                                    : 'Tempel Gemini / OpenAI API Key Anda...'
-                            }
-                            value={aiForm.data.api_key}
-                            onChange={(e) => aiForm.setData('api_key', e.target.value)}
-                            className="h-10 w-full rounded-xl border border-border bg-surface-subtle px-3 font-mono text-xs"
-                        />
+                        <span className="mb-1.5 block text-[11px] font-semibold text-muted-foreground">
+                            Pilih Cepat Model Resmi:
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                            {(MODEL_PRESETS[aiForm.data.provider] ?? MODEL_PRESETS.gemini).map((preset) => (
+                                <button
+                                    key={preset.slug}
+                                    type="button"
+                                    onClick={() => aiForm.setData('model', preset.slug)}
+                                    className={cn(
+                                        'rounded-full border px-3 py-1 font-mono text-[11px] font-semibold transition-all',
+                                        aiForm.data.model === preset.slug
+                                            ? 'border-primary bg-primary/12 text-primary'
+                                            : 'border-border bg-surface-subtle text-muted-foreground hover:text-foreground',
+                                    )}
+                                >
+                                    {preset.label}
+                                </button>
+                            ))}
+                        </div>
                     </div>
+
+                    <div>
+                        <label className="mb-1 block text-xs font-semibold">
+                            API Key {aiVision.has_api_key ? 'Baru / Pengganti' : ''} (Disimpan Terenkripsi AES-256)
+                        </label>
+                        <div className="relative">
+                            <input
+                                type={showApiKey ? 'text' : 'password'}
+                                autoComplete="off"
+                                placeholder={
+                                    aiVision.has_api_key
+                                        ? 'Sudah tersimpan aman — kosongkan jika tidak ingin mengganti...'
+                                        : 'Tempel API Key di sini (contoh: AIzaSy...)'
+                                }
+                                value={aiForm.data.api_key}
+                                onChange={(e) => {
+                                    aiForm.setData('api_key', e.target.value);
+                                    setAiTestResult(null);
+                                }}
+                                className="h-10 w-full rounded-xl border border-border bg-surface-subtle pl-3 pr-10 font-mono text-xs"
+                            />
+                            <button
+                                type="button"
+                                onClick={() => setShowApiKey((v) => !v)}
+                                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                                title={showApiKey ? 'Sembunyikan API Key' : 'Lihat API Key'}
+                            >
+                                {showApiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                            </button>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label className="mb-1 block text-xs font-semibold">
+                            Kamus Singkatan Nota Supplier (Opsional)
+                        </label>
+                        <textarea
+                            rows={2}
+                            placeholder="Contoh: IDM = Indomie Goreng, BRS = Beras Ramos, MNYK = Minyak Goreng, RTG = Renteng"
+                            value={aiForm.data.custom_prompt}
+                            onChange={(e) => aiForm.setData('custom_prompt', e.target.value)}
+                            className="w-full rounded-xl border border-border bg-surface-subtle p-3 text-xs"
+                        />
+                        <p className="mt-1 text-[11px] text-muted-foreground">
+                            Membantu AI menerjemahkan singkatan khas nota tulis tangan agen langganan toko kamu.
+                        </p>
+                    </div>
+
+                    {aiTestResult && (
+                        <div
+                            className={cn(
+                                'rounded-2xl border p-3.5 text-xs',
+                                !aiTestResult.ok
+                                    ? 'border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                                    : aiTestResult.model_valid === false
+                                      ? 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200'
+                                      : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200',
+                            )}
+                        >
+                            <div className="flex items-start gap-2">
+                                {aiTestResult.ok && aiTestResult.model_valid !== false ? (
+                                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+                                ) : (
+                                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                                )}
+                                <p className="font-medium">{aiTestResult.message}</p>
+                            </div>
+
+                            {aiTestResult.available_models && aiTestResult.available_models.length > 0 && (
+                                <div className="mt-2.5">
+                                    <p className="mb-1.5 text-[11px] font-semibold opacity-90">
+                                        Model tersedia di API Key kamu (klik untuk pakai):
+                                    </p>
+                                    <div className="flex flex-wrap gap-1.5">
+                                        {aiTestResult.available_models.map((m) => (
+                                            <button
+                                                key={m}
+                                                type="button"
+                                                onClick={() => aiForm.setData('model', m)}
+                                                className={cn(
+                                                    'rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-semibold',
+                                                    aiForm.data.model === m
+                                                        ? 'border-foreground bg-foreground text-background'
+                                                        : 'border-current/30 bg-background/60 hover:bg-background',
+                                                )}
+                                            >
+                                                {m}
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    )}
 
                     {aiVision.has_api_key && (
                         <label className="flex items-center gap-2 text-xs text-rose-600 dark:text-rose-400">
@@ -735,13 +1137,29 @@ export default function AdminSettings({
                         </label>
                     )}
 
-                    <button
-                        type="submit"
-                        disabled={aiForm.processing}
-                        className="h-11 rounded-full bg-primary px-6 text-xs font-bold text-primary-foreground"
-                    >
-                        Simpan Konfigurasi AI
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                        <button
+                            type="button"
+                            onClick={handleTestAiConnection}
+                            disabled={aiTesting || (!aiForm.data.api_key && !aiVision.has_api_key)}
+                            className="inline-flex h-11 items-center gap-2 rounded-full border border-border bg-surface-subtle px-5 text-xs font-bold text-foreground hover:border-primary/50 disabled:opacity-50"
+                        >
+                            {aiTesting ? (
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : (
+                                <Zap className="h-4 w-4 text-primary" />
+                            )}
+                            <span>{aiTesting ? 'Mengetes Koneksi...' : 'Tes Koneksi & Cek Model'}</span>
+                        </button>
+
+                        <button
+                            type="submit"
+                            disabled={aiForm.processing}
+                            className="h-11 rounded-full bg-primary px-6 text-xs font-bold text-primary-foreground hover:opacity-95 disabled:opacity-50"
+                        >
+                            {aiForm.processing ? 'Menyimpan...' : 'Simpan Konfigurasi AI'}
+                        </button>
+                    </div>
                 </form>
             )}
 

@@ -153,7 +153,9 @@ class ReceiptVisionService
         }
 
         // 3. Fallback Path: Direct Vision LLM from Laravel when Rust sidecar is offline locally
-        $rawAi = $this->callGeminiDirectly($storedRelativePath, $aiConfig);
+        $rawAi = $aiConfig['provider'] === 'openai'
+            ? $this->callOpenAiDirectly($storedRelativePath, $aiConfig)
+            : $this->callGeminiDirectly($storedRelativePath, $aiConfig);
         $storeTimezone = Store::query()->where('id', $storeId)->value('timezone') ?? 'Asia/Jakarta';
 
         return [
@@ -179,7 +181,7 @@ class ReceiptVisionService
 
         $payload = is_array($setting?->payload) ? $setting->payload : [];
         $provider = (string) ($payload['provider'] ?? 'gemini');
-        $model = (string) ($payload['model'] ?? 'gemini-3.8-flash');
+        $model = (string) ($payload['model'] ?? ($provider === 'openai' ? 'gpt-4o-mini' : 'gemini-2.5-flash'));
         $customPrompt = isset($payload['custom_prompt']) ? (string) $payload['custom_prompt'] : null;
 
         $decryptedKey = '';
@@ -396,7 +398,11 @@ class ReceiptVisionService
             .'{"supplier_name": string|null, "supplier_invoice_no": string|null, "invoice_date": "YYYY-MM-DD"|null, '
             .'"items": [{"raw_item_text": string, "qty": number, "raw_unit": string|null, "unit_buy_price": number, "line_discount": number, "subtotal": number}]}';
 
-        $model = $aiConfig['model'] ?: 'gemini-3.8-flash';
+        if (! empty($aiConfig['custom_prompt'])) {
+            $prompt .= "\nInstruksi tambahan toko: ".trim($aiConfig['custom_prompt']);
+        }
+
+        $model = $aiConfig['model'] ?: 'gemini-2.5-flash';
         $res = Http::timeout(40)
             ->withHeaders(['x-goog-api-key' => $aiConfig['api_key']])
             ->post("https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent", [
@@ -410,12 +416,67 @@ class ReceiptVisionService
             ]);
 
         if (! $res->successful()) {
+            $errMsg = (string) data_get($res->json(), 'error.message', '');
             throw ValidationException::withMessages([
-                'photo' => 'Vision AI mengembalikan error HTTP '.$res->status().'. Periksa API Key & nama model.',
+                'photo' => sprintf(
+                    'Vision AI mengembalikan error HTTP %d%s',
+                    $res->status(),
+                    $errMsg !== '' ? ": {$errMsg}" : '. Periksa API Key & nama model di Pengaturan.',
+                ),
             ]);
         }
 
         $text = (string) data_get($res->json(), 'candidates.0.content.parts.0.text', '{}');
+        $decoded = json_decode(trim($text), true);
+
+        return is_array($decoded) ? $decoded : ['items' => []];
+    }
+
+    /**
+     * @param  array{provider: string, model: string, api_key: string, custom_prompt: string|null}  $aiConfig
+     * @return array<string, mixed>
+     */
+    private function callOpenAiDirectly(string $storedRelativePath, array $aiConfig): array
+    {
+        $absPath = Storage::disk('local')->path($storedRelativePath);
+        $mime = mime_content_type($absPath) ?: 'image/jpeg';
+        $b64 = base64_encode((string) file_get_contents($absPath));
+
+        $prompt = 'Ekstrak seluruh baris barang dari nota belanja supplier ini ke JSON valid tanpa markdown: '
+            .'{"supplier_name": string|null, "supplier_invoice_no": string|null, "invoice_date": "YYYY-MM-DD"|null, '
+            .'"items": [{"raw_item_text": string, "qty": number, "raw_unit": string|null, "unit_buy_price": number, "line_discount": number, "subtotal": number}]}';
+
+        if (! empty($aiConfig['custom_prompt'])) {
+            $prompt .= "\nInstruksi tambahan toko: ".trim($aiConfig['custom_prompt']);
+        }
+
+        $model = $aiConfig['model'] ?: 'gpt-4o-mini';
+        $res = Http::timeout(40)
+            ->withToken($aiConfig['api_key'])
+            ->post('https://api.openai.com/v1/chat/completions', [
+                'model' => $model,
+                'response_format' => ['type' => 'json_object'],
+                'messages' => [[
+                    'role' => 'user',
+                    'content' => [
+                        ['type' => 'text', 'text' => $prompt],
+                        ['type' => 'image_url', 'image_url' => ['url' => "data:{$mime};base64,{$b64}"]],
+                    ],
+                ]],
+            ]);
+
+        if (! $res->successful()) {
+            $errMsg = (string) data_get($res->json(), 'error.message', '');
+            throw ValidationException::withMessages([
+                'photo' => sprintf(
+                    'OpenAI Vision mengembalikan error HTTP %d%s',
+                    $res->status(),
+                    $errMsg !== '' ? ": {$errMsg}" : '. Periksa API Key & nama model di Pengaturan.',
+                ),
+            ]);
+        }
+
+        $text = (string) data_get($res->json(), 'choices.0.message.content', '{}');
         $decoded = json_decode(trim($text), true);
 
         return is_array($decoded) ? $decoded : ['items' => []];

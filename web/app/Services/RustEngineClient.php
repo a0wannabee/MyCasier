@@ -6,6 +6,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class RustEngineClient
 {
@@ -104,6 +105,13 @@ class RustEngineClient
                 return $decoded;
             }
 
+            $errMessage = (string) ($response->json('message') ?? '');
+            if ($errMessage !== '' && in_array($response->status(), [400, 422, 500], true)) {
+                throw ValidationException::withMessages([
+                    'photo' => $errMessage,
+                ]);
+            }
+
             return null;
         } catch (ConnectionException) {
             return null;
@@ -132,6 +140,13 @@ class RustEngineClient
                 $decoded = $response->json();
 
                 return $decoded;
+            }
+
+            $errMessage = (string) ($response->json('message') ?? '');
+            if ($errMessage !== '' && in_array($response->status(), [400, 422, 500], true)) {
+                throw ValidationException::withMessages([
+                    'photo' => $errMessage,
+                ]);
             }
 
             return null;

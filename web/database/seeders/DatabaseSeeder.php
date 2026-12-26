@@ -206,7 +206,7 @@ class DatabaseSeeder extends Seeder
             ],
             'ai_vision' => [
                 'provider' => 'gemini',
-                'model' => 'gemini-3.8-flash',
+                'model' => 'gemini-2.5-flash',
                 'api_key_encrypted' => null,
             ],
         ];
