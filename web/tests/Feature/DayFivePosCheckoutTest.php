@@ -67,31 +67,40 @@ class DayFivePosCheckoutTest extends TestCase
             ],
         ])->assertCreated();
 
-        // 4. Drawer logs: +50.000 cash_in, -20.000 cash_out
+        // 4. Drawer logs: +50.000 cash_in, -20.000 cash_out (submitted by staff -> pending Manager approval!)
         $this->actingAs($kasir)->postJson('/pos/shifts/drawer-log', [
             'type' => 'cash_in',
             'amount' => 50000,
             'reason' => 'Tambah uang receh',
         ])->assertCreated();
 
-        $this->actingAs($kasir)->postJson('/pos/shifts/drawer-log', [
+        $cashOutRes = $this->actingAs($kasir)->postJson('/pos/shifts/drawer-log', [
             'type' => 'cash_out',
             'amount' => 20000,
             'reason' => 'Beli galon air toko',
         ])->assertCreated();
 
-        // 5. Close shift with Blind Count Rp 260.000
-        // Expected = 200.000 + 35.000 (cash sales) + 50.000 (cash_in) - 20.000 (cash_out) = 265.000
-        // Difference = 260.000 - 265.000 = -5.000
+        // 5. Close shift with Blind Count Rp 260.000 BEFORE manager approves cash_out:
+        // Unapproved cash_out does NOT reduce expected_closing_cash yet (200.000 + 35.000 + 50.000 = 285.000)
         $closeRes = $this->actingAs($kasir)->postJson('/pos/shifts/close', [
             'actual_closing_cash' => 260000,
             'closing_notes' => 'Hitung akhir shift sore',
         ]);
 
         $closeRes->assertOk()
-            ->assertJsonPath('closed_shift.expected_closing_cash', '265000.00')
+            ->assertJsonPath('closed_shift.expected_closing_cash', '285000.00')
+            ->assertJsonPath('closed_shift.breakdown.pending_cash_out', '20000.00')
             ->assertJsonPath('closed_shift.actual_closing_cash', '260000.00')
-            ->assertJsonPath('closed_shift.cash_difference', '-5000.00');
+            ->assertJsonPath('closed_shift.cash_difference', '-25000.00');
+
+        // 6. Manager approves the Rp 20.000 cash_out -> expected becomes 265.000 & difference -5.000!
+        $manajer = User::query()->where('username', 'manajer')->firstOrFail();
+        $logId = (int) $cashOutRes->json('log.id');
+        $this->actingAs($manajer)->post("/finance/drawer-logs/{$logId}/approve")->assertRedirect();
+
+        $closedShiftModel = CashierShift::query()->findOrFail($closeRes->json('closed_shift.id'));
+        $this->assertSame('265000.00', (string) $closedShiftModel->expected_closing_cash);
+        $this->assertSame('-5000.00', (string) $closedShiftModel->cash_difference);
 
         $this->assertTrue(AuditLog::query()->where('event_type', 'shift.opened')->exists());
         $this->assertTrue(AuditLog::query()->where('event_type', 'shift.closed')->exists());

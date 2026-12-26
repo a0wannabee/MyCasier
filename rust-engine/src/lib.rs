@@ -26,8 +26,8 @@ pub struct AppState {
 
 pub fn build_router(config: AppConfig) -> Router {
     let http_client = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(45))
+        .connect_timeout(Duration::from_secs(8))
+        .timeout(Duration::from_secs(40))
         .build()
         .unwrap_or_else(|_| reqwest::Client::new());
 

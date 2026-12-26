@@ -83,12 +83,20 @@ class IdempotentCheckoutAction
                     ]);
                 }
 
-                // 2. Inventory rules (Zero-Cost Guard default true)
+                // 2. Inventory & tax rules (Zero-Cost Guard default true; server-side tax_rate_percent default 0)
                 $inventoryRules = StoreSetting::query()
                     ->where('store_id', $storeId)
                     ->where('namespace', 'inventory_rules')
-                    ->value('payload');
+                    ->value('payload') ?? [];
                 $blockZeroCostSale = (bool) ($inventoryRules['block_zero_cost_sale'] ?? true);
+                $taxRatePercent = BigDecimal::of((string) ($inventoryRules['tax_rate_percent'] ?? '0'))
+                    ->toScale(4, RoundingMode::HALF_UP);
+                if ($taxRatePercent->isNegative()) {
+                    $taxRatePercent = BigDecimal::zero()->toScale(4);
+                }
+
+                $canManualDiscount = $cashier->hasPermission('finance.view_dashboard')
+                    || $cashier->hasPermission('pos.void_approve');
 
                 // 3. Optional Customer (required if debt_amount > 0)
                 $customer = null;
@@ -237,6 +245,12 @@ class IdempotentCheckoutAction
                     $lineGross = $qty->multipliedBy($unitSellPrice)->toScale(2, RoundingMode::HALF_UP);
                     $lineDiscount = BigDecimal::of((string) ($line['discount_amount'] ?? '0'))->toScale(2, RoundingMode::HALF_UP);
 
+                    if ($lineDiscount->isPositive() && ! $canManualDiscount) {
+                        throw ValidationException::withMessages([
+                            "items.{$idx}.discount_amount" => 'Pegawai kasir tidak memiliki izin memberikan diskon manual.',
+                        ]);
+                    }
+
                     if ($lineDiscount->isNegative() || $lineDiscount->isGreaterThan($lineGross)) {
                         throw ValidationException::withMessages([
                             "items.{$idx}.discount_amount" => "Diskon baris {$product->name} tidak valid.",
@@ -269,10 +283,20 @@ class IdempotentCheckoutAction
                     $runningStock[$product->id] = $newStock;
                 }
 
-                // 5. Header totals
+                // 5. Header totals & payment method
+                $paymentMethod = (string) ($payload['payment_method'] ?? 'cash');
+                if (! in_array($paymentMethod, ['cash', 'qris_static', 'debt', 'split'], true)) {
+                    throw ValidationException::withMessages([
+                        'payment_method' => 'Metode pembayaran tidak didukung.',
+                    ]);
+                }
+
                 $discountAmount = BigDecimal::of((string) ($payload['discount_amount'] ?? '0'))->toScale(2, RoundingMode::HALF_UP);
-                $taxAmount = BigDecimal::of((string) ($payload['tax_amount'] ?? '0'))->toScale(2, RoundingMode::HALF_UP);
-                $roundingAmount = BigDecimal::of((string) ($payload['rounding_amount'] ?? '0'))->toScale(2, RoundingMode::HALF_UP);
+                if ($discountAmount->isPositive() && ! $canManualDiscount) {
+                    throw ValidationException::withMessages([
+                        'discount_amount' => 'Pegawai kasir tidak memiliki izin memberikan diskon nota manual. Hanya Manajer atau Super Admin yang diizinkan.',
+                    ]);
+                }
 
                 if ($discountAmount->isNegative() || $discountAmount->isGreaterThan($subtotal)) {
                     throw ValidationException::withMessages([
@@ -280,9 +304,17 @@ class IdempotentCheckoutAction
                     ]);
                 }
 
-                if ($taxAmount->isNegative()) {
+                // 100% server-calculated tax (never trust client tax_amount!)
+                $netTaxable = $subtotal->minus($discountAmount)->toScale(2, RoundingMode::HALF_UP);
+                $taxAmount = $taxRatePercent->isPositive() && $netTaxable->isPositive()
+                    ? $netTaxable->multipliedBy($taxRatePercent)->dividedBy(100, 2, RoundingMode::HALF_UP)
+                    : BigDecimal::zero()->toScale(2);
+
+                // Rounding ±Rp 500 ONLY permitted on pure cash payments (payment_method === 'cash')
+                $roundingAmount = BigDecimal::of((string) ($payload['rounding_amount'] ?? '0'))->toScale(2, RoundingMode::HALF_UP);
+                if ($paymentMethod !== 'cash' && ! $roundingAmount->isZero()) {
                     throw ValidationException::withMessages([
-                        'tax_amount' => 'Pajak tidak boleh negatif.',
+                        'rounding_amount' => 'Pembulatan hanya diizinkan pada pembayaran Tunai murni (cash). Untuk QRIS, Kasbon, dan Split wajib Rp 0.',
                     ]);
                 }
 
@@ -293,8 +325,7 @@ class IdempotentCheckoutAction
                     ]);
                 }
 
-                $preRoundingTotal = $subtotal
-                    ->minus($discountAmount)
+                $preRoundingTotal = $netTaxable
                     ->plus($taxAmount)
                     ->toScale(2, RoundingMode::HALF_UP);
 
@@ -315,12 +346,6 @@ class IdempotentCheckoutAction
                 }
 
                 // 6. Payment composition validation
-                $paymentMethod = (string) ($payload['payment_method'] ?? 'cash');
-                if (! in_array($paymentMethod, ['cash', 'qris_static', 'debt', 'split'], true)) {
-                    throw ValidationException::withMessages([
-                        'payment_method' => 'Metode pembayaran tidak didukung.',
-                    ]);
-                }
 
                 $paidCash = BigDecimal::of((string) ($payload['paid_cash'] ?? '0'))->toScale(2, RoundingMode::HALF_UP);
                 $cashReceived = BigDecimal::of((string) ($payload['cash_received'] ?? '0'))->toScale(2, RoundingMode::HALF_UP);

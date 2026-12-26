@@ -91,6 +91,9 @@ Route::middleware('auth')->group(function (): void {
         Route::post('/finance/damage-writeoff', [FinanceController::class, 'recordDamage'])
             ->middleware('permission:finance.manage_expenses')
             ->name('finance.damage.store');
+        Route::post('/finance/drawer-logs/{cashDrawerLog}/approve', [FinanceController::class, 'approveDrawerLog'])
+            ->middleware('permission:finance.manage_expenses')
+            ->name('finance.drawer-logs.approve');
         Route::get('/finance/qris-summary', [FinanceController::class, 'dailyQrisSummary'])
             ->middleware('permission:finance.reconcile_qris')
             ->name('finance.qris.summary');

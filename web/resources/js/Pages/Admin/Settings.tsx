@@ -41,6 +41,7 @@ interface SettingsPageProps {
         block_zero_cost_sale: boolean;
         sell_price_rounding_step: number;
         default_customer_credit_limit: number;
+        tax_rate_percent?: number;
     };
     qris: {
         merchant_name: string;
@@ -169,6 +170,7 @@ export default function AdminSettings({
         block_zero_cost_sale: inventoryRules.block_zero_cost_sale,
         sell_price_rounding_step: inventoryRules.sell_price_rounding_step,
         default_customer_credit_limit: inventoryRules.default_customer_credit_limit,
+        tax_rate_percent: inventoryRules.tax_rate_percent ?? 0,
     });
 
     const qrisForm = useForm<{
@@ -555,6 +557,26 @@ export default function AdminSettings({
                             />
                             <p className="mt-1 text-[11px] text-muted-foreground">
                                 Nilai default (disarankan Rp 0) saat kasir menambahkan pelanggan baru; ubah plafon per pelanggan tetap wajib Manajer/Super Admin.
+                            </p>
+                        </div>
+
+                        <div>
+                            <label className="mb-1 block text-xs font-semibold">
+                                Tarif Pajak Penjualan Server-Side (%)
+                            </label>
+                            <input
+                                type="number"
+                                min={0}
+                                max={100}
+                                step="0.01"
+                                value={rulesForm.data.tax_rate_percent}
+                                onChange={(e) =>
+                                    rulesForm.setData('tax_rate_percent', Number(e.target.value) || 0)
+                                }
+                                className="h-10 w-full rounded-xl border border-border bg-surface-subtle px-3 font-mono text-xs font-semibold"
+                            />
+                            <p className="mt-1 text-[11px] text-muted-foreground">
+                                Dihitung 100% di server (0% = tanpa pajak). Browser kasir tidak dapat mengubah nilai pajak.
                             </p>
                         </div>
 

@@ -49,6 +49,10 @@ interface PosPageProps {
     customers: CustomerItem[];
     activeShift: ActiveShiftSummary | null;
     recentTransactions: TransactionReceipt[];
+    posRules?: {
+        tax_rate_percent: number;
+        can_manual_discount: boolean;
+    };
     receiptConfig: ReceiptConfig;
     qrisConfig: QrisConfig;
 }
@@ -65,6 +69,7 @@ export default function PosIndex({
     customers: initialCustomers,
     activeShift: initialShift,
     recentTransactions: initialRecent,
+    posRules,
     receiptConfig,
     qrisConfig,
 }: PosPageProps) {
@@ -103,7 +108,6 @@ export default function PosIndex({
         items,
         customerId,
         headerDiscount,
-        taxAmount,
         selectedLineKey,
         addProduct,
         setItemQty,
@@ -153,7 +157,14 @@ export default function PosIndex({
         [items, isMemberCustomer],
     );
 
-    const grandTotal = Math.max(0, subtotal - headerDiscount + taxAmount);
+    const taxRatePercent = posRules?.tax_rate_percent ?? 0;
+    const canManualDiscount = posRules?.can_manual_discount ?? false;
+    const effectiveDiscount = canManualDiscount ? headerDiscount : 0;
+
+    const netTaxable = Math.max(0, subtotal - effectiveDiscount);
+    const computedTax =
+        taxRatePercent > 0 ? Math.round((netTaxable * taxRatePercent) / 100) : 0;
+    const grandTotal = Math.max(0, netTaxable + computedTax);
 
     const totalCartUnits = useMemo(
         () => items.reduce((sum, i) => sum + (i.allowDecimal ? 1 : i.qty), 0),
@@ -285,8 +296,7 @@ export default function PosIndex({
                 body: JSON.stringify({
                     client_uuid: clientUuid,
                     customer_id: customerId,
-                    discount_amount: headerDiscount,
-                    tax_amount: taxAmount,
+                    discount_amount: effectiveDiscount,
                     rounding_amount: 0,
                     payment_method: 'cash',
                     paid_cash: grandTotal,
@@ -1049,8 +1059,9 @@ export default function PosIndex({
                 clientUuid={clientUuid}
                 items={items}
                 subtotal={subtotal}
-                headerDiscount={headerDiscount}
-                taxAmount={taxAmount}
+                headerDiscount={effectiveDiscount}
+                taxAmount={computedTax}
+                canManualDiscount={canManualDiscount}
                 grandTotal={grandTotal}
                 customers={customers}
                 selectedCustomerId={customerId}

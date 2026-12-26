@@ -35,7 +35,8 @@ class CommitStockReceiptAction
     {
         return DB::transaction(function () use ($actor, $payload, $ipAddress): StockReceipt {
             $storeId = $actor->store_id;
-            $receiptNumber = $this->generateReceiptNumber($storeId);
+            $timezone = $actor->store?->timezone ?? 'Asia/Jakarta';
+            $receiptNumber = $this->generateReceiptNumber($storeId, $timezone);
 
             $receipt = StockReceipt::query()->create([
                 'store_id' => $storeId,
@@ -43,7 +44,7 @@ class CommitStockReceiptAction
                 'source_type' => $payload['source_type'] ?? 'manual',
                 'supplier_id' => $payload['supplier_id'] ?? null,
                 'supplier_invoice_no' => $payload['supplier_invoice_no'] ?? null,
-                'invoice_date' => $payload['invoice_date'] ?? now()->toDateString(),
+                'invoice_date' => $payload['invoice_date'] ?? now($timezone)->toDateString(),
                 'status' => 'committed',
                 'has_price_or_cost_alert' => false,
                 'source_file_path' => $payload['source_file_path'] ?? null,
@@ -357,12 +358,12 @@ class CommitStockReceiptAction
         });
     }
 
-    private function generateReceiptNumber(int $storeId): string
+    private function generateReceiptNumber(int $storeId, string $timezone = 'Asia/Jakarta'): string
     {
         // Serialize receipt sequence generation per store inside the active DB transaction
         Store::query()->where('id', $storeId)->lockForUpdate()->first();
 
-        $dateCode = now()->format('Ymd');
+        $dateCode = now($timezone)->format('Ymd');
         $prefix = "IN-{$dateCode}-";
 
         $latest = StockReceipt::query()

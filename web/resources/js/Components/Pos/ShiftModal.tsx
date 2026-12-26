@@ -279,7 +279,7 @@ export function ShiftModal({
                                 </span>
                             </div>
                             <div className="flex justify-between">
-                                <span className="text-muted-foreground">Kas Keluar / Refund Tunai</span>
+                                <span className="text-muted-foreground">Kas Keluar (Disetujui) / Refund Tunai</span>
                                 <span className="font-mono font-semibold tabular-nums text-rose-600 dark:text-rose-400">
                                     -
                                     {formatRupiah(
@@ -288,6 +288,14 @@ export function ShiftModal({
                                     )}
                                 </span>
                             </div>
+                            {Number(closedReport.breakdown.pending_cash_out ?? 0) > 0 && (
+                                <div className="flex justify-between text-amber-700 dark:text-amber-300">
+                                    <span>Kas Keluar Menunggu Approval Manajer</span>
+                                    <span className="font-mono font-semibold tabular-nums">
+                                        {formatRupiah(Number(closedReport.breakdown.pending_cash_out))}
+                                    </span>
+                                </div>
+                            )}
                             <div className="mt-2 flex justify-between border-t border-border pt-2">
                                 <span className="text-muted-foreground">Non-Tunai (QRIS / Kasbon)</span>
                                 <span className="font-mono font-semibold tabular-nums">

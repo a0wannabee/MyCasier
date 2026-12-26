@@ -55,12 +55,23 @@ class DaySevenFinanceQrisSettingsTest extends TestCase
 
         $today = CarbonImmutable::now('Asia/Jakarta')->format('Y-m-d');
 
+        // Configure 10% server-side tax rate in store_settings
+        StoreSetting::query()
+            ->where('store_id', $manajer->store_id)
+            ->where('namespace', 'inventory_rules')
+            ->update([
+                'payload' => [
+                    'block_zero_cost_sale' => true,
+                    'sell_price_rounding_step' => 500,
+                    'tax_rate_percent' => 10,
+                ],
+            ]);
+
         $this->actingAs($manajer)->postJson('/pos/shifts/open', ['opening_cash' => 100000])->assertCreated();
 
-        // 1. Sell 10 pcs Indomie: subtotal 35.000, tax 3.500 -> grand_total 38.500, COGS = 10 * 2960 = 29.600
+        // 1. Sell 10 pcs Indomie: subtotal 35.000, server computes 10% tax = 3.500 -> grand_total 38.500, COGS = 10 * 2960 = 29.600
         $txRes = $this->actingAs($manajer)->postJson('/pos/checkout', [
             'client_uuid' => (string) Str::uuid(),
-            'tax_amount' => 3500,
             'payment_method' => 'cash',
             'paid_cash' => 38500,
             'cash_received' => 40000,

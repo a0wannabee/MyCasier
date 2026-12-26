@@ -79,6 +79,11 @@ class PosController extends Controller
             ->where('namespace', 'qris')
             ->value('payload') ?? [];
 
+        $inventoryRules = StoreSetting::query()
+            ->where('store_id', $user->store_id)
+            ->where('namespace', 'inventory_rules')
+            ->value('payload') ?? [];
+
         return Inertia::render('Pos/Index', [
             'products' => ProductResource::collection($products)->resolve($request),
             'categories' => $categories,
@@ -96,6 +101,10 @@ class PosController extends Controller
             ])->values()->all(),
             'activeShift' => $shiftPayload,
             'recentTransactions' => TransactionReceiptResource::collection($recentTransactions)->resolve($request),
+            'posRules' => [
+                'tax_rate_percent' => (float) ($inventoryRules['tax_rate_percent'] ?? 0),
+                'can_manual_discount' => $user->hasPermission('finance.view_dashboard') || $user->hasPermission('pos.void_approve'),
+            ],
             'receiptConfig' => [
                 'store_name' => $store?->name ?? 'MyCasier Store',
                 'store_address' => $store?->address ?? '',
@@ -229,7 +238,6 @@ class PosController extends Controller
             'client_uuid' => ['required', 'uuid'],
             'customer_id' => ['nullable', 'integer'],
             'discount_amount' => ['nullable', 'numeric', 'min:0'],
-            'tax_amount' => ['nullable', 'numeric', 'min:0'],
             'rounding_amount' => ['nullable', 'numeric'],
             'payment_method' => ['required', 'in:cash,qris_static,debt,split'],
             'paid_cash' => ['required', 'numeric', 'min:0'],
@@ -365,11 +373,13 @@ class PosController extends Controller
             'debt_sales' => $breakdown['debt_sales'],
             'cash_in' => $breakdown['cash_in'],
             'cash_out' => $breakdown['cash_out'],
+            'pending_cash_out' => $breakdown['pending_cash_out'],
             'drawer_logs' => $shift->drawerLogs->map(fn ($log): array => [
                 'id' => $log->id,
                 'type' => $log->type,
                 'amount' => (string) $log->amount,
                 'reason' => $log->reason,
+                'is_approved' => $log->approved_by !== null,
                 'created_at' => $log->created_at?->toIso8601String(),
             ])->values()->all(),
         ];

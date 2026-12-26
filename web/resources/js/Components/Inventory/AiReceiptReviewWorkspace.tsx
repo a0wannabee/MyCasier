@@ -254,8 +254,21 @@ export function AiReceiptReviewWorkspace({
     const yellowCount = rows.filter((r) => r.match_status === 'needs_review').length;
     const blueCount = rows.filter((r) => r.match_status === 'new_product').length;
 
+    const invalidQtyCount = rows.filter(
+        (r) =>
+            r.selected_product_id &&
+            r.selected_product_unit_id &&
+            (!(Number(r.qty_input) > 0) || !Number.isFinite(Number(r.qty_input))),
+    ).length;
+
     const handleContinueToPricing = () => {
         if (!extraction) {
+            return;
+        }
+        if (invalidQtyCount > 0) {
+            setError(
+                'Terdapat baris dengan Qty tidak terbaca (0). Mohon isi jumlah Qty > 0 sesuai nota kertas sebelum melanjutkan.',
+            );
             return;
         }
 
@@ -527,10 +540,30 @@ export function AiReceiptReviewWorkspace({
                                                 </span>
                                             </div>
 
-                                            <span className="text-xs font-semibold tabular-nums text-foreground">
-                                                {row.qty_input} {row.raw_unit ?? ''} @{' '}
-                                                {formatRupiah(Number(row.unit_buy_price))}
-                                            </span>
+                                            <div className="flex items-center gap-1.5">
+                                                <input
+                                                    type="number"
+                                                    min="0.01"
+                                                    step="any"
+                                                    value={row.qty_input}
+                                                    onChange={(e) =>
+                                                        updateRow(row.rowKey, {
+                                                            qty_input: e.target.value,
+                                                        })
+                                                    }
+                                                    aria-label="Kuantitas nota"
+                                                    className={cn(
+                                                        'h-8 w-20 rounded-lg border px-2 text-right font-mono text-xs font-bold tabular-nums',
+                                                        !(Number(row.qty_input) > 0)
+                                                            ? 'border-rose-500 bg-rose-500/10 text-rose-700 dark:text-rose-300'
+                                                            : 'border-border bg-card text-foreground',
+                                                    )}
+                                                />
+                                                <span className="text-xs font-semibold tabular-nums text-foreground">
+                                                    {row.raw_unit ?? ''} @{' '}
+                                                    {formatRupiah(Number(row.unit_buy_price))}
+                                                </span>
+                                            </div>
                                         </div>
 
                                         {/* Product Mapping Picker + Quick Create Button */}

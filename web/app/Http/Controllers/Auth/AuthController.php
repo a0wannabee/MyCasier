@@ -36,9 +36,10 @@ class AuthController extends Controller
             'remember' => ['boolean'],
         ]);
 
+        $normalizedUsername = Str::lower(trim($credentials['username']));
         $throttleKey = sprintf(
             'auth-login:%s:%s',
-            Str::lower(trim($credentials['username'])),
+            $normalizedUsername,
             (string) $request->ip(),
         );
 
@@ -52,7 +53,7 @@ class AuthController extends Controller
 
         $user = User::query()
             ->with('role')
-            ->where('username', $credentials['username'])
+            ->whereRaw('LOWER(username) = ?', [$normalizedUsername])
             ->first();
 
         if (! $user || ! Hash::check($credentials['password'], $user->password)) {

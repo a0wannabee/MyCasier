@@ -8,7 +8,8 @@ use axum::extract::State;
 use axum::Json;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
-use image::ImageFormat;
+use image::metadata::Orientation;
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
@@ -130,9 +131,11 @@ pub async fn process_receipt_ocr_handler(
     // 3. Run Exact Alias + Fuzzy Matcher on every extracted line item
     let mut matched_items = Vec::with_capacity(raw_extraction.items.len());
     for raw_item in raw_extraction.items {
-        let qty = json_val_to_decimal(&raw_item.qty)
-            .filter(|d| *d > Decimal::ZERO)
-            .unwrap_or(Decimal::ONE);
+        // Never silently coerce unreadable/zero OCR qty into 1; return 0 + needs_review so operator must confirm!
+        let parsed_qty = json_val_to_decimal(&raw_item.qty).filter(|d| *d > Decimal::ZERO);
+        let qty_is_valid = parsed_qty.is_some();
+        let qty = parsed_qty.unwrap_or(Decimal::ZERO);
+
         let buy_price = json_val_to_decimal(&raw_item.unit_buy_price)
             .filter(|d| *d >= Decimal::ZERO)
             .unwrap_or(Decimal::ZERO);
@@ -142,12 +145,16 @@ pub async fn process_receipt_ocr_handler(
             .and_then(json_val_to_decimal)
             .filter(|d| *d >= Decimal::ZERO)
             .unwrap_or(Decimal::ZERO);
-        let subtotal = raw_item
-            .subtotal
-            .as_ref()
-            .and_then(json_val_to_decimal)
-            .filter(|d| *d >= Decimal::ZERO)
-            .unwrap_or_else(|| ((qty * buy_price) - discount).max(Decimal::ZERO));
+        let subtotal = if qty_is_valid {
+            raw_item
+                .subtotal
+                .as_ref()
+                .and_then(json_val_to_decimal)
+                .filter(|d| *d >= Decimal::ZERO)
+                .unwrap_or_else(|| ((qty * buy_price) - discount).max(Decimal::ZERO))
+        } else {
+            Decimal::ZERO
+        };
 
         let outcome = match_receipt_item(
             &raw_item.raw_item_text,
@@ -156,6 +163,17 @@ pub async fn process_receipt_ocr_handler(
             &payload.catalog,
             &payload.aliases,
         );
+
+        let final_status = if !qty_is_valid && outcome.match_status != "new_product" {
+            "needs_review"
+        } else {
+            outcome.match_status
+        };
+        let final_confidence = if qty_is_valid {
+            outcome.confidence_score
+        } else {
+            outcome.confidence_score.min(0.45)
+        };
 
         matched_items.push(MatchedReceiptItem {
             raw_ocr_text: raw_item.raw_item_text,
@@ -168,8 +186,8 @@ pub async fn process_receipt_ocr_handler(
             matched_product_name: outcome.matched_product_name,
             matched_product_unit_id: outcome.matched_product_unit_id,
             matched_unit_code: outcome.matched_unit_code,
-            confidence_score: outcome.confidence_score,
-            match_status: outcome.match_status,
+            confidence_score: final_confidence,
+            match_status: final_status,
             top_candidates: outcome.top_candidates,
         });
     }
@@ -231,8 +249,19 @@ fn preprocess_and_archive_webp(
     source_path: &Path,
     storage_base: &Path,
 ) -> Result<(String, Vec<u8>), AppError> {
-    let img = image::open(source_path)
-        .map_err(|e| AppError::BadRequest(format!("Gagal membaca gambar nota: {e}")))?;
+    let mut decoder = ImageReader::open(source_path)
+        .map_err(|e| AppError::BadRequest(format!("Gagal membuka gambar nota: {e}")))?
+        .with_guessed_format()
+        .map_err(|e| AppError::BadRequest(format!("Gagal mendeteksi format gambar nota: {e}")))?
+        .into_decoder()
+        .map_err(|e| AppError::BadRequest(format!("Gagal membaca header gambar nota: {e}")))?;
+
+    // Auto-orient smartphone photos according to EXIF orientation metadata
+    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+
+    let mut img = DynamicImage::from_decoder(decoder)
+        .map_err(|e| AppError::BadRequest(format!("Gagal mendekode gambar nota: {e}")))?;
+    img.apply_orientation(orientation);
 
     let resized = if img.width() > 1600 || img.height() > 1600 {
         img.thumbnail(1600, 1600)
@@ -425,5 +454,47 @@ fn json_val_to_decimal(val: &serde_json::Value) -> Option<Decimal> {
         serde_json::Value::Number(n) => parse_indonesian_decimal(&n.to_string()),
         serde_json::Value::String(s) => parse_indonesian_decimal(s),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{ImageBuffer, Rgba};
+
+    #[test]
+    fn unreadable_or_non_positive_qty_is_not_coerced_to_one() {
+        let null_val = serde_json::Value::Null;
+        let corrupt_val = serde_json::Value::String("??".into());
+        let zero_val = serde_json::json!(0);
+
+        assert!(json_val_to_decimal(&null_val).filter(|d| *d > Decimal::ZERO).is_none());
+        assert!(json_val_to_decimal(&corrupt_val).filter(|d| *d > Decimal::ZERO).is_none());
+        assert!(json_val_to_decimal(&zero_val).filter(|d| *d > Decimal::ZERO).is_none());
+    }
+
+    #[test]
+    fn model_slug_sanitizer_blocks_path_injection() {
+        assert!(sanitize_model_slug("gemini-3.8-flash", "gemini-3.8-flash").is_ok());
+        assert!(sanitize_model_slug("../evil/endpoint?x=1", "gemini-3.8-flash").is_err());
+    }
+
+    #[test]
+    fn preprocess_decodes_and_archives_unique_webp() {
+        let base_dir = std::env::temp_dir().join("mycasier_vision_test");
+        let _ = fs::create_dir_all(&base_dir);
+        let src = base_dir.join("sample_nota.png");
+
+        let img: ImageBuffer<Rgba<u8>, Vec<u8>> =
+            ImageBuffer::from_pixel(32, 24, Rgba([240, 240, 240, 255]));
+        img.save(&src).expect("save png");
+
+        let (rel_webp, bytes) =
+            preprocess_and_archive_webp(&src, &base_dir).expect("webp archive");
+        assert!(rel_webp.starts_with("receipts-webp/sample_nota-"));
+        assert!(rel_webp.ends_with(".webp"));
+        assert!(!bytes.is_empty());
+
+        let _ = fs::remove_dir_all(&base_dir);
     }
 }

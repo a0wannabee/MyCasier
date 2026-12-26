@@ -50,6 +50,10 @@ class UserManagementController extends Controller
         /** @var User $actor */
         $actor = $request->user();
 
+        $request->merge([
+            'username' => strtolower(trim((string) $request->input('username', ''))),
+        ]);
+
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:120'],
             'username' => ['required', 'string', 'max:60', 'alpha_dash', 'unique:users,username'],
@@ -91,6 +95,10 @@ class UserManagementController extends Controller
         if ($managedUser->store_id !== $actor->store_id) {
             abort(404);
         }
+
+        $request->merge([
+            'username' => strtolower(trim((string) $request->input('username', ''))),
+        ]);
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:120'],

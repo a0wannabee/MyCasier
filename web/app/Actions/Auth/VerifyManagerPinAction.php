@@ -13,6 +13,8 @@ class VerifyManagerPinAction
 {
     private const MAX_ATTEMPTS = 5;
 
+    private const MAX_STORE_ATTEMPTS = 10;
+
     private const DECAY_SECONDS = 600; // 10 minutes
 
     public function execute(
@@ -21,10 +23,18 @@ class VerifyManagerPinAction
         string $requiredPermission,
         ?string $ipAddress = null,
     ): User {
-        $rateKey = sprintf('manager-pin:%d:%d:%s', $actor->store_id, $actor->id, $ipAddress ?? 'cli');
+        // Device/IP-independent rate keys so switching devices or Wi-Fi cannot reset PIN attempts
+        $actorRateKey = sprintf('manager-pin:actor:%d:%d', $actor->store_id, $actor->id);
+        $storeRateKey = sprintf('manager-pin:store:%d', $actor->store_id);
 
-        if (RateLimiter::tooManyAttempts($rateKey, self::MAX_ATTEMPTS)) {
-            $seconds = RateLimiter::availableIn($rateKey);
+        if (
+            RateLimiter::tooManyAttempts($actorRateKey, self::MAX_ATTEMPTS)
+            || RateLimiter::tooManyAttempts($storeRateKey, self::MAX_STORE_ATTEMPTS)
+        ) {
+            $seconds = max(
+                RateLimiter::availableIn($actorRateKey),
+                RateLimiter::availableIn($storeRateKey),
+            );
 
             AuditLog::record(
                 storeId: $actor->store_id,
@@ -54,7 +64,8 @@ class VerifyManagerPinAction
             }
 
             if (Hash::check($pin, (string) $candidate->pin_hash)) {
-                RateLimiter::clear($rateKey);
+                RateLimiter::clear($actorRateKey);
+                RateLimiter::clear($storeRateKey);
 
                 AuditLog::record(
                     storeId: $actor->store_id,
@@ -69,8 +80,12 @@ class VerifyManagerPinAction
             }
         }
 
-        RateLimiter::hit($rateKey, self::DECAY_SECONDS);
-        $remaining = RateLimiter::remaining($rateKey, self::MAX_ATTEMPTS);
+        RateLimiter::hit($actorRateKey, self::DECAY_SECONDS);
+        RateLimiter::hit($storeRateKey, self::DECAY_SECONDS);
+        $remaining = min(
+            RateLimiter::remaining($actorRateKey, self::MAX_ATTEMPTS),
+            RateLimiter::remaining($storeRateKey, self::MAX_STORE_ATTEMPTS),
+        );
 
         AuditLog::record(
             storeId: $actor->store_id,
