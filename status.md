@@ -1,7 +1,7 @@
 # Status Proyek & Peta Jalan Implementasi — MyCasier
 
-> **Pembaruan Terakhir:** 2026-12-24 (Hari 4 / Milestone 3 Selesai — Lanjut Hari 5 POS Kasir)  
-> **Fase Aktif:** Milestone 3 Selesai -> Masuk **Milestone 4 / Hari 5 (Terminal Kasir POS, Shift Laci, Checkout Idempoten & Browser ESC/POS)**  
+> **Pembaruan Terakhir:** 2026-12-26 (Hari 5 / Milestone 4a & 5 Selesai — Lanjut Hari 6 Kasbon, Void, & Retur Prorata)  
+> **Fase Aktif:** Milestone 5 Selesai -> Masuk **Hari 6 (Buku Kasbon, Void Shift Aktif, & Retur Sebagian Prorata)**  
 
 ---
 
@@ -11,9 +11,9 @@
 | :--- | :---: | :--- |
 | **Brainstorming & Audit Arsitektur (v1.2)** | Selesai | Seluruh 16 temuan audit (Kritis, Penting, Minor) & pemangkasan scope MVP telah diterapkan. |
 | **Dokumentasi Fondasi (9 File)** | Selesai | `prd.md`, `architecture.md`, `schema.md`, `design-system.md`, `hardware.md`, `rules.md`, `CLAUDE.md`, `AGENTS.md`, `status.md`. |
-| **Backend Core (`web/` - Laravel 12 + PG17)** | Hari 4 Selesai | Auth, RBAC, PIN Manajer, Katalog Multi-Satuan, Stok Masuk Manual/Excel/AI Nota (`ReceiptVisionService`, `ProductAlias` learning, Quick Product); 22 tests lulus. |
+| **Backend Core (`web/` - Laravel 12 + PG17)** | Hari 5 Selesai | Auth, RBAC, PIN Manajer, Katalog Multi-Satuan, Stok Masuk 3 jalur, Shift Kasir Blind Count, & Checkout Idempoten (`client_uuid`, Zero-Cost Guard, Over-Limit PIN); 27 tests lulus. |
 | **Focused Sidecar (`rust-engine/` - Axum)** | Hari 4 Selesai | Axum `:8081`, `X-Internal-Token`, `/health`, Excel (`calamine`), & Vision AI Nota (`.webp` enhancer, Gemini/OpenAI, fuzzy matcher) + unit tests. |
-| **Frontend & Browser ESC/POS (React 19 TS)** | Hari 4 Selesai | Soft Bento v1.5, Login, PIN Modal, Katalog Multi-Satuan, & Stok Masuk 3 jalur termasuk Zoomable AI Receipt Review & Quick Create Produk. |
+| **Frontend & Browser ESC/POS (React 19 TS)** | Hari 5 Selesai | Soft Bento v1.5, Terminal POS Responsif (Desktop/Tablet/Mobile, Unit Pill Switcher, `Rp -> Kg`, Zustand `clientUuid`), & Offline `escposEncoder.ts` + WebUSB/WebBluetooth. |
 | **Paket Deploy Caddy DNS-01 + Cloudflare Tunnel** | Menunggu MVP | Arsitektur HTTPS LAN offline sudah dikunci di `architecture.md` & `hardware.md`. |
 
 ---
@@ -61,14 +61,14 @@
 - [x] Endpoint Rust `/internal/v1/receipt-ocr/process` (optimasi `.webp` + `gemini-3.8-flash` / `gemini-3.5-flash-lite` + pencocokan `product_aliases` & *fuzzy matching*) + Layar Review Interaktif HP/Desktop lengkap dengan konfirmasi isi kemasan & harga jual.
 
 #### Milestone 4: POS Idempoten, Shift Laci, Kasbon, & Retur Sebagian
-- [ ] Modul Buka Shift, Kas Masuk/Keluar Laci, & Tutup Shift menggunakan rumus SQL eksak Seksi 5.6 `schema.md`.
-- [ ] Layar POS Responsif (Zustand dengan `client_uuid` idempoten, *Pinned Products*, *Unit Pill Switcher*, kalkulator `Rp -> Kg`, *Keyboard Shortcuts* Desktop, *Numpad* Tablet, *Bottom-Sheet* Mobile).
-- [ ] Checkout Idempoten + *Zero-Cost Guard* (`verified` / `fallback_last_buy` / blokir atau `unverified_zero`) untuk metode Cash, QRIS Statis, Split, & Kasbon.
+- [x] Modul Buka Shift, Kas Masuk/Keluar Laci, & Tutup Shift menggunakan rumus SQL eksak Seksi 5.6 `schema.md`.
+- [x] Layar POS Responsif (Zustand dengan `client_uuid` idempoten, *Pinned Products*, *Unit Pill Switcher*, kalkulator `Rp -> Kg`, *Keyboard Shortcuts* Desktop, *Numpad* Tablet, *Bottom-Sheet* Mobile).
+- [x] Checkout Idempoten + *Zero-Cost Guard* (`verified` / `fallback_last_buy` / blokir atau `unverified_zero`) untuk metode Cash, QRIS Statis, Split, & Kasbon.
 - [ ] Buku Kasbon Pelanggan, cicilan idempoten (`debt_payments`), pembatasan *Void* selama shift asal `'open'` (aman lewat tengah malam + rekalkulasi `avg_cost`), serta modul **Retur Sebagian & Penuh Prorata (`transaction_returns`)** dengan PIN Manajer (`cashier_shift_id` nullable bila `refund_cash = 0`, anti *double-count* barang rusak).
 
 #### Milestone 5: Browser-Native ESC/POS (`escposEncoder.ts` + WebUSB / WebBluetooth)
-- [ ] Implementasi `escposEncoder.ts` di browser untuk kertas 58mm (32 kol) & 80mm (48 kol), auto-cutter, dan sinyal buka laci RJ11 (`ESC p`) + unit test perataan teks struk.
-- [ ] Driver `thermalPrinter.ts` (WebUSB & WebBluetooth 1-klik offline-capable) + fallback Print Browser & kirim struk WhatsApp.
+- [x] Implementasi `escposEncoder.ts` di browser untuk kertas 58mm (32 kol) & 80mm (48 kol), auto-cutter, dan sinyal buka laci RJ11 (`ESC p`) + unit test perataan teks struk.
+- [x] Driver `thermalPrinter.ts` (WebUSB & WebBluetooth 1-klik offline-capable) + fallback Print Browser & kirim struk WhatsApp.
 
 #### Milestone 6: Keuangan Manajer, Rekonsiliasi QRIS, & Lean Settings Super Admin
 - [ ] Pencatatan Pengeluaran Operasional & Stok Rusak + Dashboard Laba Bersih Manajer (memisahkan periode retur `returned_at` & penanda item `unverified_zero`).

@@ -8,6 +8,7 @@ use App\Http\Controllers\Catalog\SupplierController;
 use App\Http\Controllers\Catalog\UnitController;
 use App\Http\Controllers\Inventory\StockInController;
 use App\Http\Controllers\OverviewController;
+use App\Http\Controllers\Pos\PosController;
 use Illuminate\Support\Facades\Route;
 
 // Guest routes
@@ -47,7 +48,13 @@ Route::middleware('auth')->group(function (): void {
 
     // POS & Kasbon (Days 5-6)
     Route::middleware('permission:pos.access')->group(function (): void {
-        Route::get('/pos', [OverviewController::class, 'modulePreview'])->defaults('module', 'pos')->name('pos');
+        Route::get('/pos', [PosController::class, 'index'])->name('pos');
+        Route::post('/pos/shifts/open', [PosController::class, 'openShift'])->name('pos.shifts.open');
+        Route::post('/pos/shifts/drawer-log', [PosController::class, 'addDrawerLog'])->name('pos.shifts.drawer-log');
+        Route::post('/pos/shifts/close', [PosController::class, 'closeShift'])->name('pos.shifts.close');
+        Route::post('/pos/checkout', [PosController::class, 'checkout'])->name('pos.checkout');
+        Route::post('/pos/customers/quick', [PosController::class, 'quickCreateCustomer'])->name('pos.customers.quick');
+
         Route::get('/kasbon', [OverviewController::class, 'modulePreview'])->defaults('module', 'kasbon')->name('kasbon');
     });
 
