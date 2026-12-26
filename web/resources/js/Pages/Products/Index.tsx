@@ -13,6 +13,7 @@ import { Head, router, useForm, usePage } from '@inertiajs/react';
 import {
     Barcode,
     Box,
+    Download,
     Edit3,
     Layers,
     Pin,
@@ -290,14 +291,23 @@ export default function ProductsIndex({
                 </div>
 
                 {activeTab === 'products' && (
-                    <button
-                        type="button"
-                        onClick={openCreateProduct}
-                        className="inline-flex h-11 items-center justify-center gap-2 rounded-full bg-nav-active px-5 text-sm font-medium text-nav-active-foreground shadow-sm transition-opacity hover:opacity-90"
-                    >
-                        <Plus className="h-4 w-4" />
-                        <span>Tambah Produk</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <a
+                            href="/products/export-excel"
+                            className="inline-flex h-11 items-center justify-center gap-2 rounded-full border border-border bg-card px-4 text-xs font-semibold text-foreground shadow-2xs transition-colors hover:bg-surface-subtle sm:text-sm"
+                        >
+                            <Download className="h-4 w-4 text-primary" />
+                            <span>Export Excel (.xlsx)</span>
+                        </a>
+                        <button
+                            type="button"
+                            onClick={openCreateProduct}
+                            className="inline-flex h-11 items-center justify-center gap-2 rounded-full bg-nav-active px-5 text-sm font-medium text-nav-active-foreground shadow-sm transition-opacity hover:opacity-90"
+                        >
+                            <Plus className="h-4 w-4" />
+                            <span>Tambah Produk</span>
+                        </button>
+                    </div>
                 )}
             </div>
 

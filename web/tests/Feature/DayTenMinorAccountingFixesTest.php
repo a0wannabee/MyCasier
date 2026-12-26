@@ -10,6 +10,7 @@ use App\Models\StoreSetting;
 use App\Models\TransactionReturn;
 use App\Models\Unit;
 use App\Models\User;
+use App\Services\LocalExcelFallbackParser;
 use Brick\Math\BigDecimal;
 use Carbon\CarbonImmutable;
 use Database\Seeders\DatabaseSeeder;
@@ -417,5 +418,52 @@ class DayTenMinorAccountingFixesTest extends TestCase
         $this->getJson('/api/auth/csrf-cookie')
             ->assertOk()
             ->assertJsonPath('csrf_token', $postLoginToken);
+    }
+
+    public function test_native_xlsx_export_roundtrips_multi_column_and_batch_auto_creates_missing_products_safely(): void
+    {
+        $kasir = User::query()->where('username', 'kasir')->firstOrFail();
+
+        // 1. Download native multi-column .xlsx template and parse it back via LocalExcelFallbackParser
+        $tplRes = $this->actingAs($kasir)->get('/stock-in/excel-template');
+        $tplRes->assertOk();
+        $filePath = $tplRes->getFile()->getPathname();
+
+        $parser = app(LocalExcelFallbackParser::class);
+        $parsed = $parser->parse($filePath, [], ['pcs', 'dus', 'kg']);
+        $this->assertSame(
+            ['sku', 'nama_barang', 'satuan', 'isi_kemasan', 'qty', 'harga_beli', 'diskon'],
+            $parsed['headers_detected']
+        );
+        $this->assertCount(3, $parsed['valid_rows']);
+        $this->assertSame('IDM-GRG-01', $parsed['valid_rows'][0]['sku_or_barcode']);
+
+        // 2. Product catalog Excel export works & hides HPP columns from staff!
+        $expRes = $this->actingAs($kasir)->get('/products/export-excel');
+        $expRes->assertOk();
+        $expParsed = $parser->parse($expRes->getFile()->getPathname());
+        $this->assertNotContains('hpp_rata_rata', $expParsed['headers_detected']);
+        $this->assertNotContains('harga_beli_terakhir', $expParsed['headers_detected']);
+
+        // 3. Batch auto-create missing products from Stock-In (with packaging unit dus isi 24) & zero cost leak to staff
+        $batchRes = $this->actingAs($kasir)
+            ->postJson('/stock-in/quick-products-batch', [
+                'items' => [
+                    [
+                        'name' => 'Teh Botol Sosro Kotak 250ml',
+                        'sku' => 'TBS-KTK-250',
+                        'unit_code' => 'dus',
+                        'conversion_factor' => 24,
+                        'unit_buy_price' => 72000,
+                    ],
+                ],
+            ])
+            ->assertCreated();
+
+        $createdProd = $batchRes->json('products.0');
+        $this->assertSame('Teh Botol Sosro Kotak 250ml', $createdProd['name']);
+        $this->assertCount(2, $createdProd['units']); // base pcs + packaging dus (24)
+        $this->assertArrayNotHasKey('avg_cost', $createdProd);
+        $this->assertArrayNotHasKey('last_buy_cost', $createdProd);
     }
 }

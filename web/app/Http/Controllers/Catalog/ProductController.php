@@ -11,6 +11,7 @@ use App\Models\ProductUnit;
 use App\Models\Supplier;
 use App\Models\Unit;
 use App\Models\User;
+use App\Services\SimpleXlsxWriter;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -18,6 +19,7 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class ProductController extends Controller
 {
@@ -199,6 +201,60 @@ class ProductController extends Controller
         );
 
         return back()->with('success', "Produk \"{$name}\" dinonaktifkan.");
+    }
+
+    public function exportExcel(Request $request, SimpleXlsxWriter $xlsx): BinaryFileResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $canViewCost = $user->canViewHistoricalCost();
+
+        $products = Product::query()
+            ->with(['category', 'baseUnit', 'productUnits.unit'])
+            ->orderBy('name')
+            ->get();
+
+        $headers = [
+            'sku',
+            'nama_barang',
+            'kategori',
+            'barcode',
+            'satuan',
+            'isi_kemasan',
+            'stok_saat_ini',
+            'harga_jual',
+        ];
+
+        if ($canViewCost) {
+            $headers[] = 'hpp_rata_rata';
+            $headers[] = 'harga_beli_terakhir';
+        }
+
+        $rows = [];
+        foreach ($products as $p) {
+            $basePu = $p->productUnits->firstWhere('is_base', true) ?? $p->productUnits->first();
+            $row = [
+                $p->sku,
+                $p->name,
+                $p->category?->name ?? '-',
+                $basePu?->barcode ?? '',
+                $p->baseUnit?->code ?? 'pcs',
+                1,
+                (float) $p->stock_qty,
+                (float) ($basePu?->sell_price ?? 0),
+            ];
+
+            if ($canViewCost) {
+                $row[] = (float) $p->avg_cost;
+                $row[] = (float) $p->last_buy_cost;
+            }
+
+            $rows[] = $row;
+        }
+
+        $filename = sprintf('mycasier-katalog-produk-%s.xlsx', now($user->store?->timezone ?? 'Asia/Jakarta')->format('Ymd-His'));
+
+        return $xlsx->download($filename, 'Katalog Produk', $headers, $rows);
     }
 
     /**

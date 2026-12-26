@@ -63,14 +63,17 @@ class UserManagementController extends Controller
             'pin' => ['nullable', 'digits:6'],
         ]);
 
+        $selectedRole = Role::query()->findOrFail($validated['role_id']);
+        $allowPin = $selectedRole->slug !== 'staff';
+
         $newUser = User::query()->create([
             'store_id' => $actor->store_id,
             'role_id' => $validated['role_id'],
             'name' => trim($validated['name']),
             'username' => strtolower(trim($validated['username'])),
-            'email' => $validated['email'] ?? null,
+            'email' => ! empty($validated['email']) ? trim($validated['email']) : null,
             'password' => Hash::make($validated['password']),
-            'pin_hash' => ! empty($validated['pin']) ? Hash::make($validated['pin']) : null,
+            'pin_hash' => ($allowPin && ! empty($validated['pin'])) ? Hash::make($validated['pin']) : null,
             'is_active' => true,
         ]);
 
@@ -116,10 +119,12 @@ class UserManagementController extends Controller
 
         $old = ['role_id' => $managedUser->role_id, 'is_active' => $managedUser->is_active];
 
+        $selectedRole = Role::query()->findOrFail($validated['role_id']);
+
         $updatePayload = [
             'name' => trim($validated['name']),
             'username' => strtolower(trim($validated['username'])),
-            'email' => $validated['email'] ?? null,
+            'email' => ! empty($validated['email']) ? trim($validated['email']) : null,
             'role_id' => $validated['role_id'],
             'is_active' => $validated['is_active'] ?? $managedUser->is_active,
         ];
@@ -128,7 +133,9 @@ class UserManagementController extends Controller
             $updatePayload['password'] = Hash::make($validated['password']);
         }
 
-        if (! empty($validated['pin'])) {
+        if ($selectedRole->slug === 'staff') {
+            $updatePayload['pin_hash'] = null;
+        } elseif (! empty($validated['pin'])) {
             $updatePayload['pin_hash'] = Hash::make($validated['pin']);
         }
 

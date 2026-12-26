@@ -1,3 +1,4 @@
+import { QrisFullscreenModal } from '@/Components/Pos/QrisFullscreenModal';
 import { AppShell } from '@/Layouts/AppShell';
 import { formatReceiptPlainText } from '@/lib/escposEncoder';
 import { cn, csrfFetch } from '@/lib/utils';
@@ -96,9 +97,9 @@ const ACCENT_PRESETS = [
 
 const MODEL_PRESETS: Record<string, Array<{ slug: string; label: string }>> = {
     gemini: [
-        { slug: 'gemini-2.5-flash', label: 'gemini-2.5-flash (Disarankan)' },
-        { slug: 'gemini-2.5-flash-lite', label: 'gemini-2.5-flash-lite (Hemat Kuota)' },
-        { slug: 'gemini-2.0-flash', label: 'gemini-2.0-flash' },
+        { slug: 'gemini-3.5-flash-lite', label: 'gemini-3.5-flash-lite (Disarankan Google)' },
+        { slug: 'gemini-3.5-flash', label: 'gemini-3.5-flash' },
+        { slug: 'gemini-3.8-flash', label: 'gemini-3.8-flash' },
     ],
     openai: [
         { slug: 'gpt-4o-mini', label: 'gpt-4o-mini (Disarankan)' },
@@ -181,6 +182,7 @@ export default function AdminSettings({
     });
 
     const [showApiKey, setShowApiKey] = useState(false);
+    const [qrisPreviewZoom, setQrisPreviewZoom] = useState(false);
     const [aiTesting, setAiTesting] = useState(false);
     const [aiTestResult, setAiTestResult] = useState<{
         ok: boolean;
@@ -898,8 +900,22 @@ export default function AdminSettings({
                         </div>
 
                         {qris.image_url && (
-                            <div className="inline-flex flex-col items-center rounded-xl bg-white p-3 ring-1 ring-black/10">
-                                <img src={qris.image_url} alt="QRIS Toko" className="h-28 w-28 object-contain" />
+                            <div className="flex flex-wrap items-center gap-3">
+                                <button
+                                    type="button"
+                                    onClick={() => setQrisPreviewZoom(true)}
+                                    className="inline-flex flex-col items-center rounded-xl bg-white p-3 ring-1 ring-black/10 transition-transform hover:scale-[1.02]"
+                                >
+                                    <img src={qris.image_url} alt="QRIS Toko" className="h-32 w-32 object-contain" />
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setQrisPreviewZoom(true)}
+                                    className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-surface-subtle px-3.5 text-xs font-semibold text-foreground hover:border-primary/50"
+                                >
+                                    <QrCode className="h-3.5 w-3.5 text-primary" />
+                                    <span>Perbesar / Tampilkan QRIS Saja</span>
+                                </button>
                             </div>
                         )}
 
@@ -987,7 +1003,7 @@ export default function AdminSettings({
                                     if (nextProvider === 'openai' && aiForm.data.model.startsWith('gemini')) {
                                         aiForm.setData('model', 'gpt-4o-mini');
                                     } else if (nextProvider === 'gemini' && aiForm.data.model.startsWith('gpt')) {
-                                        aiForm.setData('model', 'gemini-2.5-flash');
+                                        aiForm.setData('model', 'gemini-3.5-flash-lite');
                                     }
                                 }}
                                 className="h-10 w-full rounded-xl border border-border bg-surface-subtle px-3 text-xs font-semibold"
@@ -1237,6 +1253,11 @@ export default function AdminSettings({
                     </table>
                 </div>
             )}
+            <QrisFullscreenModal
+                open={qrisPreviewZoom}
+                qrisConfig={qris}
+                onClose={() => setQrisPreviewZoom(false)}
+            />
         </AppShell>
     );
 }

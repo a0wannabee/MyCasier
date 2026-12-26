@@ -181,7 +181,15 @@ class ReceiptVisionService
 
         $payload = is_array($setting?->payload) ? $setting->payload : [];
         $provider = (string) ($payload['provider'] ?? 'gemini');
-        $model = (string) ($payload['model'] ?? ($provider === 'openai' ? 'gpt-4o-mini' : 'gemini-2.5-flash'));
+        $rawModel = (string) ($payload['model'] ?? '');
+        $retiredGemini = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash', 'gemini-2.0-flash-lite', 'gemini-1.5-flash'];
+        if ($provider === 'gemini' && ($rawModel === '' || in_array($rawModel, $retiredGemini, true))) {
+            $model = 'gemini-3.5-flash-lite';
+        } elseif ($rawModel === '') {
+            $model = $provider === 'openai' ? 'gpt-4o-mini' : 'gemini-3.5-flash-lite';
+        } else {
+            $model = $rawModel;
+        }
         $customPrompt = isset($payload['custom_prompt']) ? (string) $payload['custom_prompt'] : null;
 
         $decryptedKey = '';
@@ -402,18 +410,26 @@ class ReceiptVisionService
             $prompt .= "\nInstruksi tambahan toko: ".trim($aiConfig['custom_prompt']);
         }
 
-        $model = $aiConfig['model'] ?: 'gemini-2.5-flash';
+        $model = $aiConfig['model'] ?: 'gemini-3.5-flash-lite';
+        $reqPayload = [
+            'contents' => [[
+                'parts' => [
+                    ['text' => $prompt],
+                    ['inline_data' => ['mime_type' => $mime, 'data' => $b64]],
+                ],
+            ]],
+            'generationConfig' => ['responseMimeType' => 'application/json'],
+        ];
+
         $res = Http::timeout(40)
             ->withHeaders(['x-goog-api-key' => $aiConfig['api_key']])
-            ->post("https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent", [
-                'contents' => [[
-                    'parts' => [
-                        ['text' => $prompt],
-                        ['inline_data' => ['mime_type' => $mime, 'data' => $b64]],
-                    ],
-                ]],
-                'generationConfig' => ['responseMimeType' => 'application/json'],
-            ]);
+            ->post("https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent", $reqPayload);
+
+        if ($res->status() === 404 && $model !== 'gemini-3.5-flash-lite') {
+            $res = Http::timeout(40)
+                ->withHeaders(['x-goog-api-key' => $aiConfig['api_key']])
+                ->post('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent', $reqPayload);
+        }
 
         if (! $res->successful()) {
             $errMsg = (string) data_get($res->json(), 'error.message', '');

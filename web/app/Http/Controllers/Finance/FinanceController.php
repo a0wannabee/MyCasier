@@ -35,6 +35,11 @@ class FinanceController extends Controller
         /** @var User $user */
         $user = $request->user();
         $timezone = $user->store?->timezone ?? 'Asia/Jakarta';
+        $tzAbbr = match ($timezone) {
+            'Asia/Makassar' => 'WITA',
+            'Asia/Jayapura' => 'WIT',
+            default => 'WIB',
+        };
         $today = CarbonImmutable::now($timezone)->format('Y-m-d');
         $defaultStart = CarbonImmutable::now($timezone)->startOfMonth()->format('Y-m-d');
 
@@ -103,6 +108,7 @@ class FinanceController extends Controller
                 'notes' => $m->notes,
                 'creator_name' => $m->creator?->name ?? 'Sistem',
                 'created_at' => $m->created_at?->toIso8601String(),
+                'created_at_wib' => $m->created_at?->copy()->setTimezone($timezone)->format('d/m/Y H:i:s')." {$tzAbbr}",
             ])->values()->all();
 
         $products = Product::query()
@@ -131,6 +137,7 @@ class FinanceController extends Controller
                 'approver_name' => $a->approver?->name,
                 'new_values' => $a->new_values,
                 'created_at' => $a->created_at?->toIso8601String(),
+                'created_at_wib' => $a->created_at?->copy()->setTimezone($timezone)->format('d/m/Y H:i:s')." {$tzAbbr}",
             ])->values()->all();
 
         $pendingDrawerLogs = CashDrawerLog::query()
@@ -148,6 +155,7 @@ class FinanceController extends Controller
                 'amount' => (string) $l->amount,
                 'reason' => $l->reason,
                 'created_at' => $l->created_at?->toIso8601String(),
+                'created_at_wib' => $l->created_at?->copy()->setTimezone($timezone)->format('d/m/Y H:i:s')." {$tzAbbr}",
             ])->values()->all();
 
         $activeShift = $this->shiftService->getActiveShift($user);

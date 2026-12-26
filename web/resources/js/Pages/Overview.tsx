@@ -4,86 +4,117 @@ import { HatchedProgressBar } from '@/Components/ui/HatchedProgressBar';
 import { AppShell } from '@/Layouts/AppShell';
 import { cn, formatRupiah } from '@/lib/utils';
 import type { RustHealthStatus, SystemStatus } from '@/types';
-import { Head, Link } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import {
+    BarChart3,
     Calendar,
     CheckCircle2,
-    ChevronDown,
     Database,
     Link2,
+    PackagePlus,
     Plus,
     RefreshCw,
     Server,
+    Settings,
     Sparkles,
     XCircle,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+
+interface LiveOverviewMetrics {
+    period: 'today' | '7d' | 'month' | '30d';
+    period_label: string;
+    start_date: string;
+    end_date: string;
+    pnl: {
+        gross_revenue: string;
+        return_revenue_deduction: string;
+        net_revenue: string;
+        gross_cogs: string;
+        net_cogs: string;
+        gross_profit: string;
+        gross_margin_pct: number;
+        expenses: string;
+        stock_damage_loss: string;
+        net_profit: string;
+    };
+    prev_net_revenue: string;
+    prev_tx_count: number;
+    cash_flow: {
+        cash_sales: string;
+        qris_sales: string;
+        debt_sales: string;
+        net_operating_cash_flow: string;
+    };
+    alerts: {
+        completed_tx_count: number;
+        returns_count: number;
+        unverified_cost_tx_count: number;
+        inventory_asset_value: string;
+    };
+    daily_series: Array<{
+        date: string;
+        revenue: number;
+        gross_profit: number;
+        tx_count: number;
+    }>;
+    customers_count: number;
+    active_debt_total: number;
+    products_count: number;
+    low_stock_count: number;
+    open_shifts_count: number;
+    ai_model: string;
+    ai_ready: boolean;
+}
 
 interface OverviewProps {
     systemStatus: SystemStatus;
+    liveMetrics?: LiveOverviewMetrics;
 }
 
-interface FunnelStage {
-    key: string;
-    label: string;
-    displayValue: string;
-    heightPct: number;
-    detail: string;
+function compactRupiah(val: number): string {
+    const abs = Math.abs(val);
+    const sign = val < 0 ? '-' : '';
+    if (abs >= 1_000_000_000) {
+        return `${sign}Rp ${(abs / 1_000_000_000).toFixed(1).replace('.', ',')} M`;
+    }
+    if (abs >= 1_000_000) {
+        return `${sign}Rp ${(abs / 1_000_000).toFixed(1).replace('.', ',')} jt`;
+    }
+    if (abs >= 100_000) {
+        return `${sign}Rp ${Math.round(abs / 1_000)} rb`;
+    }
+    return formatRupiah(val);
 }
 
-const FUNNEL_STAGES: FunnelStage[] = [
-    {
-        key: 'gross',
-        label: 'Omzet Kotor',
-        displayValue: 'Rp 45,2 jt',
-        heightPct: 92,
-        detail: '1.284 struk | Sebelum diskon & retur',
-    },
-    {
-        key: 'net',
-        label: 'Omzet Bersih',
-        displayValue: 'Rp 41,5 jt',
-        heightPct: 74,
-        detail: 'Retur excl. pajak: Rp 1,1 jt | Margin 21,4%',
-    },
-    {
-        key: 'cogs',
-        label: 'HPP Terjual',
-        displayValue: 'Rp 32,6 jt',
-        heightPct: 58,
-        detail: 'Snapshot Moving Avg 4 desimal | 0 item tanpa HPP',
-    },
-    {
-        key: 'gross_profit',
-        label: 'Laba Kotor',
-        displayValue: 'Rp 8,9 jt',
-        heightPct: 40,
-        detail: 'Laba Kotor 21,4% dari Omzet Bersih',
-    },
-    {
-        key: 'net_profit',
-        label: 'Laba Bersih',
-        displayValue: 'Rp 6,4 jt',
-        heightPct: 26,
-        detail: 'Setelah biaya operasional & stok rusak',
-    },
+const PERIOD_OPTIONS: Array<{ key: LiveOverviewMetrics['period']; label: string }> = [
+    { key: 'today', label: 'Hari Ini' },
+    { key: '7d', label: '7 Hari' },
+    { key: 'month', label: 'Bulan Ini' },
+    { key: '30d', label: '30 Hari' },
 ];
 
-const TRANSACTION_DOTS = [1, 2, 1, 2, 4, 2, 1, 2, 1, 1];
-const CUSTOMER_DOTS = [1, 1, 2, 1, 2, 4, 1, 2, 1, 1];
-
-export default function Overview({ systemStatus }: OverviewProps) {
-    const [activeStageIdx, setActiveStageIdx] = useState(2);
+export default function Overview({ systemStatus, liveMetrics }: OverviewProps) {
+    const [activeStageIdx, setActiveStageIdx] = useState(1);
     const [activeSlide, setActiveSlide] = useState(0);
-    const [rustStatus, setRustStatus] = useState<RustHealthStatus>(
-        systemStatus.rustEngine,
-    );
+    const [rustStatus, setRustStatus] = useState<RustHealthStatus>(systemStatus.rustEngine);
     const [checkingRust, setCheckingRust] = useState(false);
+
+    const activePeriod = liveMetrics?.period ?? 'month';
+
+    const changePeriod = (nextPeriod: LiveOverviewMetrics['period']) => {
+        router.get(
+            '/',
+            { period: nextPeriod },
+            { preserveState: true, preserveScroll: true },
+        );
+    };
 
     const refreshRustHealth = async () => {
         setCheckingRust(true);
         try {
             const res = await fetch('/api/system/rust-health', {
+                credentials: 'same-origin',
                 headers: { Accept: 'application/json' },
             });
             if (res.ok) {
@@ -95,48 +126,138 @@ export default function Overview({ systemStatus }: OverviewProps) {
         }
     };
 
+    const grossRev = Number(liveMetrics?.pnl.gross_revenue ?? 0);
+    const netRev = Number(liveMetrics?.pnl.net_revenue ?? 0);
+    const netCogs = Number(liveMetrics?.pnl.net_cogs ?? 0);
+    const grossProfit = Number(liveMetrics?.pnl.gross_profit ?? 0);
+    const netProfit = Number(liveMetrics?.pnl.net_profit ?? 0);
+    const marginPct = liveMetrics?.pnl.gross_margin_pct ?? 0;
+
+    const cashSales = Number(liveMetrics?.cash_flow.cash_sales ?? 0);
+    const qrisSales = Number(liveMetrics?.cash_flow.qris_sales ?? 0);
+    const debtSales = Number(liveMetrics?.cash_flow.debt_sales ?? 0);
+    const totalPaymentVol = cashSales + qrisSales + debtSales;
+
+    const cashPct = totalPaymentVol > 0 ? Math.round((cashSales / totalPaymentVol) * 100) : 0;
+    const qrisPct = totalPaymentVol > 0 ? Math.round((qrisSales / totalPaymentVol) * 100) : 0;
+    const debtPct = totalPaymentVol > 0 ? Math.round((debtSales / totalPaymentVol) * 100) : 0;
+
+    const prevNetRev = Number(liveMetrics?.prev_net_revenue ?? 0);
+    const revDeltaPct =
+        prevNetRev > 0
+            ? Math.round(((netRev - prevNetRev) / prevNetRev) * 100)
+            : netRev > 0
+              ? 100
+              : 0;
+
+    const txCount = liveMetrics?.alerts.completed_tx_count ?? 0;
+    const txDelta = txCount - (liveMetrics?.prev_tx_count ?? 0);
+
+    const funnelStages = useMemo(() => {
+        const base = Math.max(grossRev, 1);
+        const h = (val: number, minFloor: number) =>
+            grossRev === 0 ? minFloor : Math.max(18, Math.min(95, Math.round((Math.max(0, val) / base) * 92)));
+
+        return [
+            {
+                key: 'gross',
+                label: 'Omzet Kotor',
+                displayValue: compactRupiah(grossRev),
+                heightPct: h(grossRev, 78),
+                detail: `${txCount} struk selesai | Sebelum retur`,
+            },
+            {
+                key: 'net',
+                label: 'Omzet Bersih',
+                displayValue: compactRupiah(netRev),
+                heightPct: h(netRev, 64),
+                detail: `Potongan retur: ${formatRupiah(Number(liveMetrics?.pnl.return_revenue_deduction ?? 0))}`,
+            },
+            {
+                key: 'cogs',
+                label: 'HPP Terjual',
+                displayValue: compactRupiah(netCogs),
+                heightPct: h(netCogs, 48),
+                detail: `Snapshot Moving Avg 4 desimal | ${liveMetrics?.alerts.unverified_cost_tx_count ?? 0} trx tanpa HPP`,
+            },
+            {
+                key: 'gross_profit',
+                label: 'Laba Kotor',
+                displayValue: compactRupiah(grossProfit),
+                heightPct: h(grossProfit, 34),
+                detail: `Margin Kotor ${marginPct.toFixed(1)}% dari Omzet Bersih`,
+            },
+            {
+                key: 'net_profit',
+                label: 'Laba Bersih',
+                displayValue: compactRupiah(netProfit),
+                heightPct: h(netProfit, 24),
+                detail: `Setelah biaya (${formatRupiah(Number(liveMetrics?.pnl.expenses ?? 0))}) & rusak (${formatRupiah(Number(liveMetrics?.pnl.stock_damage_loss ?? 0))})`,
+            },
+        ];
+    }, [grossRev, netRev, netCogs, grossProfit, netProfit, marginPct, txCount, liveMetrics]);
+
+    const txDots = useMemo(() => {
+        const series = liveMetrics?.daily_series ?? [];
+        if (series.length === 0) {
+            return [1, 1, 1, 1, 1, 1, 1];
+        }
+        const last = series.slice(-10);
+        const maxTx = Math.max(1, ...last.map((d) => d.tx_count));
+        return last.map((d) => Math.max(1, Math.round((d.tx_count / maxTx) * 4)));
+    }, [liveMetrics?.daily_series]);
+
     const insightSlides = [
         {
-            badge: 'Fondasi Hari 1',
-            metric: `${systemStatus.domainTablesCount}/${systemStatus.domainTablesExpected}`,
-            headline: 'Tabel Domain PostgreSQL & Seeders Aktif',
-            detail: `Driver ${systemStatus.databaseDriver.toUpperCase()} (tanpa Redis: cache/queue/session = ${systemStatus.cacheDriver}), ${systemStatus.rolesCount} role, ${systemStatus.permissionsCount} izin, ${systemStatus.unitsCount} satuan.`,
+            badge: 'Status Operasional',
+            metric: `${liveMetrics?.products_count ?? 0} SKU`,
+            headline:
+                (liveMetrics?.low_stock_count ?? 0) > 0
+                    ? `${liveMetrics?.low_stock_count} Produk di Bawah Stok Minimum`
+                    : 'Stok Katalog & Shift Kasir Siap Berjalan',
+            detail: `Nilai aset stok: ${formatRupiah(Number(liveMetrics?.alerts.inventory_asset_value ?? 0))} · Shift aktif: ${liveMetrics?.open_shifts_count ?? 0} kasir.`,
         },
         {
-            badge: 'Rust Sidecar',
-            metric: rustStatus.online ? 'ONLINE' : 'STANDBY',
-            headline: rustStatus.online
-                ? `Axum v${rustStatus.version ?? '0.1.0'} terhubung di :8081`
-                : 'Rust Engine siap diaktifkan via Docker / Cargo',
+            badge: 'Vision AI & Rust',
+            metric: rustStatus.online ? 'ONLINE' : 'FALLBACK',
+            headline: liveMetrics?.ai_ready
+                ? `AI Nota Aktif (${liveMetrics.ai_model})`
+                : 'API Key Vision AI Belum Diisi di Pengaturan',
             detail: rustStatus.online
-                ? 'Constant-time X-Internal-Token terverifikasi. Siap untuk Excel (Hari 3) & Vision AI (Hari 4).'
-                : rustStatus.error ??
-                  'Jalankan docker compose -f docker-compose.dev.yml up -d atau cargo run di folder rust-engine.',
+                ? `Rust Engine v${rustStatus.version ?? '0.1.0'} aktif di :8081 untuk Excel (.xlsx) & kompresi foto nota WebP.`
+                : 'Mode parser lokal PHP siap menangani Excel (.xlsx) & ekstraksi langsung.',
         },
         {
-            badge: 'Insight Toko',
-            metric: '75%',
-            headline: 'Rasio Pembayaran Tunai & QRIS Terkendali',
-            detail: 'Preview desain Soft Bento v1.5 dengan font self-hosted, arsir diagonal, dan 3 viewport responsif.',
+            badge: 'Fondasi Sistem',
+            metric: `${systemStatus.domainTablesCount}/${systemStatus.domainTablesExpected}`,
+            headline: `Database ${systemStatus.databaseDriver.toUpperCase()} Tanpa Redis Aktif`,
+            detail: `${systemStatus.usersCount} akun toko · ${systemStatus.unitsCount} satuan · ${systemStatus.categoriesCount} kategori aktif.`,
         },
     ];
 
-    const currentSlide = insightSlides[activeSlide];
-    const activeStage = FUNNEL_STAGES[activeStageIdx];
+    const currentSlide = insightSlides[activeSlide] ?? insightSlides[0];
+    const activeStage = funnelStages[activeStageIdx] ?? funnelStages[0];
+    const financeQueryUrl = liveMetrics
+        ? `/finance?start_date=${liveMetrics.start_date}&end_date=${liveMetrics.end_date}`
+        : '/finance';
 
     return (
         <AppShell>
             <Head title="Overview" />
 
-            {/* Top Page Header + Filter Pills (Matches Reference) */}
+            {/* Top Page Header + Live Working Period Controls */}
             <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3">
                     <h1 className="text-[28px] font-medium tracking-[-0.03em] text-foreground md:text-[32px]">
                         Overview
                     </h1>
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-muted-foreground">
+                        <Calendar className="h-3.5 w-3.5 text-primary" />
+                        <span>{liveMetrics?.period_label ?? 'Bulan Ini'}</span>
+                    </span>
                     <button
                         type="button"
-                        onClick={refreshRustHealth}
+                        onClick={() => void refreshRustHealth()}
                         title="Cek ulang koneksi Rust Sidecar"
                         className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-card text-muted-foreground transition-colors hover:bg-surface-subtle hover:text-foreground"
                     >
@@ -144,37 +265,33 @@ export default function Overview({ systemStatus }: OverviewProps) {
                     </button>
                 </div>
 
-                {/* Filter Controls Pill Group */}
+                {/* Working Period Switcher + Action Shortcuts */}
                 <div className="flex flex-wrap items-center gap-2">
-                    <div className="flex items-center overflow-hidden rounded-[14px] border border-border bg-card text-[13px] shadow-2xs">
-                        <button
-                            type="button"
-                            className="flex items-center gap-2 px-3 py-2 font-medium text-foreground transition-colors hover:bg-surface-subtle"
-                        >
-                            <Calendar className="h-3.5 w-3.5 text-muted-foreground" />
-                            <span>01 Des – 24 Des</span>
-                            <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
-                        </button>
-                        <span className="hidden bg-surface-subtle px-2.5 py-2 text-xs text-muted-foreground sm:inline">
-                            dibanding
-                        </span>
-                        <button
-                            type="button"
-                            className="hidden items-center gap-2 px-3 py-2 font-medium text-foreground transition-colors hover:bg-surface-subtle sm:flex"
-                        >
-                            <Calendar className="h-3.5 w-3.5 text-muted-foreground" />
-                            <span>01 Nov – 30 Nov</span>
-                            <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
-                        </button>
+                    <div className="flex items-center overflow-hidden rounded-[14px] border border-border bg-card p-1 text-xs shadow-2xs">
+                        {PERIOD_OPTIONS.map((opt) => (
+                            <button
+                                key={opt.key}
+                                type="button"
+                                onClick={() => changePeriod(opt.key)}
+                                className={cn(
+                                    'rounded-[10px] px-3 py-1.5 font-semibold transition-all',
+                                    activePeriod === opt.key
+                                        ? 'bg-nav-active text-nav-active-foreground shadow-2xs'
+                                        : 'text-muted-foreground hover:bg-surface-subtle hover:text-foreground',
+                                )}
+                            >
+                                {opt.label}
+                            </button>
+                        ))}
                     </div>
 
-                    <button
-                        type="button"
-                        className="flex items-center gap-1.5 rounded-[14px] border border-border bg-surface-subtle px-3.5 py-2 text-[13px] font-medium text-foreground transition-colors hover:bg-card"
+                    <Link
+                        href="/stock-in"
+                        className="inline-flex items-center gap-1.5 rounded-[14px] border border-border bg-card px-3.5 py-2 text-[13px] font-medium text-foreground transition-colors hover:bg-surface-subtle"
                     >
-                        <span>Harian</span>
-                        <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />
-                    </button>
+                        <PackagePlus className="h-3.5 w-3.5 text-primary" />
+                        <span>Stok Masuk</span>
+                    </Link>
 
                     <Link
                         href="/pos"
@@ -188,16 +305,15 @@ export default function Overview({ systemStatus }: OverviewProps) {
 
             {/* Bento Grid Row 1: 8-Col Funnel Chart + 4-Col Volume & Payment Breakdown */}
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-                {/* Main Funnel / Alur Keuangan Card (8 Cols) */}
                 <BentoCard
-                    title="Alur Omzet & Laba Toko"
+                    title="Alur Omzet & Laba Toko (Data Riil)"
                     showMoreButton
+                    onMoreClick={() => router.visit(financeQueryUrl)}
                     className="flex flex-col justify-between overflow-hidden lg:col-span-8"
                 >
                     <div className="relative pt-2">
-                        {/* Interactive 5-Column Hatched Funnel */}
                         <div className="grid grid-cols-5 gap-2 sm:gap-3">
-                            {FUNNEL_STAGES.map((stage, idx) => {
+                            {funnelStages.map((stage, idx) => {
                                 const isActive = idx === activeStageIdx;
 
                                 return (
@@ -225,7 +341,7 @@ export default function Overview({ systemStatus }: OverviewProps) {
                                             </p>
                                             <p
                                                 className={cn(
-                                                    'truncate text-xs font-medium tabular-nums sm:text-[17px]',
+                                                    'truncate text-xs font-medium tabular-nums sm:text-[16px]',
                                                     isActive
                                                         ? 'text-foreground'
                                                         : 'text-muted-foreground/80',
@@ -235,16 +351,12 @@ export default function Overview({ systemStatus }: OverviewProps) {
                                             </p>
                                         </div>
 
-                                        {/* Bar Column */}
                                         <div className="flex h-36 items-end sm:h-44">
                                             <div className="relative flex w-full flex-col items-center">
-                                                {/* Small top pill cap (Reference detail) */}
                                                 <span
                                                     className={cn(
                                                         'mb-1.5 h-1 w-5 rounded-full transition-colors',
-                                                        isActive
-                                                            ? 'bg-blue-600'
-                                                            : 'bg-blue-400/70',
+                                                        isActive ? 'bg-blue-600' : 'bg-blue-400/70',
                                                     )}
                                                 />
                                                 <div
@@ -265,109 +377,148 @@ export default function Overview({ systemStatus }: OverviewProps) {
                             })}
                         </div>
 
-                        {/* Floating Glass Tooltip for Active Bar */}
                         <div className="mt-2 flex justify-center">
                             <div className="inline-flex items-center gap-2 rounded-full border border-border bg-card/95 px-3.5 py-1.5 text-xs shadow-[0_6px_20px_rgba(17,19,24,0.08)] backdrop-blur-md">
                                 <span className="h-2 w-2 rounded-full bg-blue-600" />
                                 <span className="font-semibold text-foreground">
                                     {activeStage.label}:
                                 </span>
-                                <span className="text-muted-foreground">
-                                    {activeStage.detail}
-                                </span>
+                                <span className="text-muted-foreground">{activeStage.detail}</span>
                             </div>
                         </div>
 
-                        {/* Signature Frosted AI Nota Strip (Reference Bottom Banner) */}
+                        {/* Frosted AI Nota & Quick Settings Strip */}
                         <div className="frosted-ai-bar mt-4 rounded-2xl border border-blue-200/60 p-3 dark:border-blue-500/20">
-                            <div className="mb-2 flex items-center justify-between text-xs font-medium text-blue-950/80 dark:text-blue-200">
+                            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-blue-950/80 dark:text-blue-200">
                                 <span className="inline-flex items-center gap-1.5">
                                     <Sparkles className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
-                                    <span>Ringkasan Pipeline Stok & AI Nota Supplier</span>
+                                    <span>Pipeline Stok Masuk & Vision AI Nota</span>
                                 </span>
-                                <Link
-                                    href="/stock-in"
-                                    className="text-blue-700 hover:underline dark:text-blue-300"
-                                >
-                                    Buka Stok Masuk
-                                </Link>
+                                <div className="flex items-center gap-3">
+                                    <Link
+                                        href="/settings?tab=ai"
+                                        className="inline-flex items-center gap-1 text-blue-700 hover:underline dark:text-blue-300"
+                                    >
+                                        <Settings className="h-3 w-3" />
+                                        <span>Pengaturan AI</span>
+                                    </Link>
+                                    <Link
+                                        href="/stock-in"
+                                        className="font-semibold text-blue-700 hover:underline dark:text-blue-300"
+                                    >
+                                        Buka Stok Masuk →
+                                    </Link>
+                                </div>
                             </div>
                             <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-card px-3.5 py-2.5 text-[13px] text-foreground shadow-2xs">
                                 <span>
-                                    Foto nota supplier akan diekstrak oleh Rust Sidecar (
-                                    <code className="font-mono text-xs">gemini-3.8-flash</code>) lalu
-                                    menandai
+                                    Model aktif:{' '}
+                                    <code className="font-mono text-xs font-semibold text-primary">
+                                        {liveMetrics?.ai_model ?? 'gemini-3.5-flash-lite'}
+                                    </code>{' '}
+                                    — otomatis mendaftarkan produk baru & menandai
                                 </span>
-                                <span className="rounded-md border border-amber-300/80 bg-amber-100/90 px-1.5 py-0.5 text-xs font-medium text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/20 dark:text-amber-200">
+                                <Link
+                                    href="/stock-in"
+                                    className="rounded-md border border-amber-300/80 bg-amber-100/90 px-1.5 py-0.5 text-xs font-medium text-amber-900 hover:opacity-85 dark:border-amber-500/40 dark:bg-amber-500/20 dark:text-amber-200"
+                                >
                                     /konfirmasi-isi-dus
-                                </span>
+                                </Link>
                                 <span>&</span>
-                                <span className="rounded-md border border-amber-300/80 bg-amber-100/90 px-1.5 py-0.5 text-xs font-medium text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/20 dark:text-amber-200">
+                                <Link
+                                    href="/stock-in"
+                                    className="rounded-md border border-amber-300/80 bg-amber-100/90 px-1.5 py-0.5 text-xs font-medium text-amber-900 hover:opacity-85 dark:border-amber-500/40 dark:bg-amber-500/20 dark:text-amber-200"
+                                >
                                     /cek-harga-jual
-                                </span>
+                                </Link>
                             </div>
                         </div>
                     </div>
                 </BentoCard>
 
-                {/* Right Card: Gross Volume / Metode Bayar Arsir Diagonal (4 Cols) */}
+                {/* Right Card: Real Payment Method Breakdown */}
                 <BentoCard
-                    title="Volume Penjualan"
+                    title="Volume Pembayaran"
                     showMoreButton
+                    onMoreClick={() => router.visit(financeQueryUrl)}
                     className="flex flex-col justify-between lg:col-span-4"
                 >
                     <div>
                         <div className="mb-6 flex flex-wrap items-center gap-3">
-                            <span className="text-[32px] font-medium leading-none tracking-[-0.04em] tabular-nums text-foreground sm:text-[38px]">
-                                {formatRupiah(41540000)}
+                            <span className="text-[30px] font-medium leading-none tracking-[-0.04em] tabular-nums text-foreground sm:text-[36px]">
+                                {formatRupiah(totalPaymentVol)}
                             </span>
-                            <DeltaPill label="15%" direction="up" />
+                            <DeltaPill
+                                label={`${revDeltaPct >= 0 ? '+' : ''}${revDeltaPct}%`}
+                                direction={
+                                    revDeltaPct > 0 ? 'up' : revDeltaPct < 0 ? 'down' : 'neutral'
+                                }
+                            />
                         </div>
 
                         <div className="border-t border-border pt-5">
                             <div className="space-y-5">
                                 <HatchedProgressBar
-                                    label="Tunai (Cash)"
-                                    valueText={formatRupiah(26800000)}
-                                    percent={65}
+                                    label={`Tunai (${cashPct}%)`}
+                                    valueText={formatRupiah(cashSales)}
+                                    percent={Math.max(cashSales > 0 ? 6 : 0, cashPct)}
                                     variant="green"
                                 />
                                 <HatchedProgressBar
-                                    label="QRIS Statis"
-                                    valueText={formatRupiah(10400000)}
-                                    percent={25}
+                                    label={`QRIS Statis (${qrisPct}%)`}
+                                    valueText={formatRupiah(qrisSales)}
+                                    percent={Math.max(qrisSales > 0 ? 6 : 0, qrisPct)}
                                     variant="blue"
                                 />
                                 <HatchedProgressBar
-                                    label="Kasbon / Piutang"
-                                    valueText={formatRupiah(4340000)}
-                                    percent={15}
+                                    label={`Kasbon / Piutang (${debtPct}%)`}
+                                    valueText={formatRupiah(debtSales)}
+                                    percent={Math.max(debtSales > 0 ? 6 : 0, debtPct)}
                                     variant="pink"
                                 />
                             </div>
                         </div>
                     </div>
 
-                    <p className="mt-5 text-[11.5px] text-muted-foreground">
-                        * Angka di atas adalah data pratinjau desain Hari 1. Data transaksi riil
-                        terhubung pada Hari 5–7.
-                    </p>
+                    <div className="mt-5 flex items-center justify-between border-t border-border pt-3 text-xs">
+                        <span className="text-muted-foreground">
+                            {txCount === 0
+                                ? 'Belum ada penjualan pada periode ini'
+                                : `${txCount} transaksi selesai`}
+                        </span>
+                        <Link
+                            href={financeQueryUrl}
+                            className="inline-flex items-center gap-1 font-semibold text-primary hover:underline"
+                        >
+                            <BarChart3 className="h-3.5 w-3.5" />
+                            <span>Detail Laba Rugi</span>
+                        </Link>
+                    </div>
                 </BentoCard>
             </div>
 
-            {/* Bento Grid Row 2: 3-Col Margin Step Chart + 5-Col Dot-Matrix Cards + 4-Col Gradient Insight Card */}
+            {/* Bento Grid Row 2 */}
             <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-12">
-                {/* 3-Col Step-Line Margin Card (Matches Retention Reference) */}
-                <BentoCard title="Margin Harian" showMoreButton className="lg:col-span-3">
-                    <div className="relative flex h-48 flex-col justify-between pt-4">
-                        <div className="flex justify-center">
-                            <DeltaPill label="21,4%" direction="neutral" />
+                <BentoCard
+                    title="Margin Kotor"
+                    showMoreButton
+                    onMoreClick={() => router.visit(financeQueryUrl)}
+                    className="lg:col-span-3"
+                >
+                    <div className="relative flex h-48 flex-col justify-between pt-2">
+                        <div className="flex flex-col items-center gap-1">
+                            <span className="text-3xl font-semibold tabular-nums text-foreground">
+                                {marginPct.toFixed(1)}%
+                            </span>
+                            <span className="text-[11px] text-muted-foreground">
+                                Laba Kotor: {formatRupiah(grossProfit)}
+                            </span>
                         </div>
 
                         <svg
-                            viewBox="0 0 220 120"
-                            className="h-32 w-full overflow-visible"
-                            aria-label="Grafik tren margin harian"
+                            viewBox="0 0 220 100"
+                            className="h-24 w-full overflow-visible"
+                            aria-label="Grafik tren margin"
                         >
                             <defs>
                                 <linearGradient id="marginPinkFill" x1="0" y1="0" x2="0" y2="1">
@@ -376,112 +527,109 @@ export default function Overview({ systemStatus }: OverviewProps) {
                                 </linearGradient>
                             </defs>
                             <path
-                                d="M 5 85 H 35 V 68 H 65 V 46 H 95 V 55 H 125 V 24 H 155 V 38 H 185 V 72 H 215 V 115 H 5 Z"
+                                d="M 5 75 H 40 V 62 H 75 V 48 H 110 V 54 H 145 V 32 H 180 V 42 H 215 V 95 H 5 Z"
                                 fill="url(#marginPinkFill)"
                             />
                             <path
-                                d="M 5 85 H 35 V 68 H 65 V 46 H 95 V 55 H 125 V 24 H 155 V 38 H 185 V 72 H 215"
+                                d="M 5 75 H 40 V 62 H 75 V 48 H 110 V 54 H 145 V 32 H 180 V 42 H 215"
                                 fill="none"
                                 stroke="#DB2777"
                                 strokeWidth="2.2"
                                 strokeLinejoin="round"
                             />
-                            <circle cx="125" cy="24" r="3.5" fill="#DB2777" />
                         </svg>
 
                         <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                            <span>Sen</span>
-                            <span>Sel</span>
-                            <span>Rab</span>
-                            <span>Kam</span>
-                            <span>Jum</span>
-                            <span>Sab</span>
+                            <span>Arus Kas Bersih:</span>
+                            <span className="font-mono font-semibold text-foreground">
+                                {compactRupiah(
+                                    Number(liveMetrics?.cash_flow.net_operating_cash_flow ?? 0),
+                                )}
+                            </span>
                         </div>
                     </div>
                 </BentoCard>
 
-                {/* 5-Col Stacked Dot-Matrix Cards (Transactions & Customers/Kasbon) */}
                 <div className="flex flex-col gap-4 lg:col-span-5">
-                    <BentoCard title="Transaksi" showMoreButton className="flex-1">
+                    <BentoCard
+                        title="Transaksi Selesai"
+                        showMoreButton
+                        onMoreClick={() => router.visit('/pos')}
+                        className="flex-1"
+                    >
                         <div className="flex items-end justify-between gap-3">
-                            <span className="text-[32px] font-medium leading-none tracking-[-0.04em] tabular-nums text-foreground">
-                                1.284
-                            </span>
-
-                            <div className="flex flex-col items-center gap-2">
-                                <span className="rounded-full border border-border bg-card px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground shadow-2xs">
-                                    Puncak: Sab
+                            <div>
+                                <span className="text-[32px] font-medium leading-none tracking-[-0.04em] tabular-nums text-foreground">
+                                    {txCount}
                                 </span>
-                                <div className="flex items-end gap-1.5">
-                                    {TRANSACTION_DOTS.map((height, colIdx) => (
-                                        <div key={colIdx} className="flex flex-col gap-1">
-                                            {Array.from({ length: height }).map((_, dotIdx) => (
-                                                <span
-                                                    key={dotIdx}
-                                                    className={cn(
-                                                        'h-2 w-2 rounded-full',
-                                                        colIdx === 4
-                                                            ? 'bg-emerald-500'
-                                                            : 'bg-emerald-500/35',
-                                                    )}
-                                                />
-                                            ))}
-                                        </div>
-                                    ))}
-                                </div>
+                                <p className="mt-1 text-xs text-muted-foreground">
+                                    Retur: {liveMetrics?.alerts.returns_count ?? 0} nota
+                                </p>
+                            </div>
+
+                            <div className="flex items-end gap-1.5">
+                                {txDots.map((height, colIdx) => (
+                                    <div key={colIdx} className="flex flex-col gap-1">
+                                        {Array.from({ length: height }).map((_, dotIdx) => (
+                                            <span
+                                                key={dotIdx}
+                                                className={cn(
+                                                    'h-2 w-2 rounded-full',
+                                                    colIdx === txDots.length - 1
+                                                        ? 'bg-emerald-500'
+                                                        : 'bg-emerald-500/35',
+                                                )}
+                                            />
+                                        ))}
+                                    </div>
+                                ))}
                             </div>
 
                             <div className="text-right">
-                                <p className="text-[11px] text-muted-foreground">vs lalu</p>
+                                <p className="text-[11px] text-muted-foreground">vs periode lalu</p>
                                 <p className="text-sm font-semibold tabular-nums text-foreground">
-                                    +142
+                                    {txDelta >= 0 ? `+${txDelta}` : txDelta}
                                 </p>
                             </div>
                         </div>
                     </BentoCard>
 
-                    <BentoCard title="Pelanggan & Kasbon" showMoreButton className="flex-1">
+                    <BentoCard
+                        title="Pelanggan & Saldo Kasbon"
+                        showMoreButton
+                        onMoreClick={() => router.visit('/kasbon')}
+                        className="flex-1"
+                    >
                         <div className="flex items-end justify-between gap-3">
-                            <span className="text-[32px] font-medium leading-none tracking-[-0.04em] tabular-nums text-foreground">
-                                186
-                            </span>
-
-                            <div className="flex flex-col items-center gap-2">
-                                <span className="rounded-full border border-border bg-card px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground shadow-2xs">
-                                    Tertinggi: Kam
+                            <div>
+                                <span className="text-[32px] font-medium leading-none tracking-[-0.04em] tabular-nums text-foreground">
+                                    {liveMetrics?.customers_count ?? 0}
                                 </span>
-                                <div className="flex items-end gap-1.5">
-                                    {CUSTOMER_DOTS.map((height, colIdx) => (
-                                        <div key={colIdx} className="flex flex-col gap-1">
-                                            {Array.from({ length: height }).map((_, dotIdx) => (
-                                                <span
-                                                    key={dotIdx}
-                                                    className={cn(
-                                                        'h-2 w-2 rounded-full',
-                                                        colIdx === 5
-                                                            ? 'bg-blue-600'
-                                                            : 'bg-blue-500/35',
-                                                    )}
-                                                />
-                                            ))}
-                                        </div>
-                                    ))}
-                                </div>
+                                <p className="mt-1 text-xs text-muted-foreground">
+                                    Pelanggan terdaftar
+                                </p>
                             </div>
 
                             <div className="text-right">
-                                <p className="text-[11px] text-muted-foreground">vs lalu</p>
-                                <p className="text-sm font-semibold tabular-nums text-foreground">
-                                    +24
+                                <p className="text-[11px] text-muted-foreground">
+                                    Total Piutang Aktif
                                 </p>
+                                <p className="font-mono text-sm font-bold tabular-nums text-pink-600 dark:text-pink-400">
+                                    {formatRupiah(liveMetrics?.active_debt_total ?? 0)}
+                                </p>
+                                <Link
+                                    href="/kasbon"
+                                    className="text-[11px] font-semibold text-primary hover:underline"
+                                >
+                                    Kelola Kasbon →
+                                </Link>
                             </div>
                         </div>
                     </BentoCard>
                 </div>
 
-                {/* 4-Col Signature Luminous Glass Insight Card (Light & Dark Optimized) */}
+                {/* 4-Col Signature Luminous Glass Insight Card */}
                 <section className="insight-mesh-card relative flex min-h-[260px] flex-col justify-between overflow-hidden rounded-[22px] p-6 text-slate-900 dark:text-white lg:col-span-4">
-                    {/* Subtle geometric glass highlight ribbon */}
                     <div
                         aria-hidden="true"
                         className="pointer-events-none absolute -right-10 -top-10 h-40 w-40 rounded-full bg-white/55 blur-2xl dark:bg-sky-400/15"
@@ -494,7 +642,7 @@ export default function Overview({ systemStatus }: OverviewProps) {
                         </span>
                         <button
                             type="button"
-                            onClick={refreshRustHealth}
+                            onClick={() => void refreshRustHealth()}
                             disabled={checkingRust}
                             className="inline-flex items-center gap-1 rounded-full border border-slate-900/10 bg-white/75 px-2.5 py-1 text-[11px] font-medium text-slate-700 backdrop-blur-md transition-colors hover:bg-white dark:border-white/20 dark:bg-white/10 dark:text-white/90 dark:hover:bg-white/20"
                         >
@@ -506,7 +654,7 @@ export default function Overview({ systemStatus }: OverviewProps) {
                     </div>
 
                     <div className="relative my-5 space-y-2">
-                        <p className="text-[44px] font-medium leading-none tracking-[-0.04em] tabular-nums text-blue-700 dark:text-white">
+                        <p className="text-[40px] font-medium leading-none tracking-[-0.04em] tabular-nums text-blue-700 dark:text-white">
                             {currentSlide.metric}
                         </p>
                         <h3 className="text-[16px] font-semibold leading-snug text-slate-900 dark:text-white">
@@ -517,7 +665,6 @@ export default function Overview({ systemStatus }: OverviewProps) {
                         </p>
                     </div>
 
-                    {/* Interactive Slide Bars */}
                     <div className="relative grid grid-cols-3 gap-2">
                         {insightSlides.map((slide, idx) => (
                             <button
@@ -537,9 +684,17 @@ export default function Overview({ systemStatus }: OverviewProps) {
                 </section>
             </div>
 
-            {/* Day-1 Live System Verification Strip */}
+            {/* Live System Health Strip */}
             <BentoCard
-                title="Status Fondasi Hari 1 (Live Backend & Sidecar Check)"
+                title="Kesehatan Sistem & Engine Komputasi"
+                action={
+                    <Link
+                        href="/settings"
+                        className="text-xs font-semibold text-primary hover:underline"
+                    >
+                        Buka Pengaturan →
+                    </Link>
+                }
                 className="mt-4"
             >
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -549,28 +704,31 @@ export default function Overview({ systemStatus }: OverviewProps) {
                             <p className="text-xs text-muted-foreground">Skema Domain</p>
                             <p className="text-sm font-semibold tabular-nums text-foreground">
                                 {systemStatus.domainTablesCount} /{' '}
-                                {systemStatus.domainTablesExpected} Tabel Terpasang
+                                {systemStatus.domainTablesExpected} Tabel Aktif
                             </p>
                             <p className="text-[11px] text-muted-foreground">
-                                Driver aktif: {systemStatus.databaseDriver}
+                                Driver: {systemStatus.databaseDriver}
                             </p>
                         </div>
                     </div>
 
-                    <div className="flex items-start gap-3 rounded-2xl bg-surface-subtle p-3.5">
+                    <Link
+                        href="/users"
+                        className="flex items-start gap-3 rounded-2xl bg-surface-subtle p-3.5 transition-colors hover:bg-surface-subtle/70"
+                    >
                         <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" />
                         <div className="min-w-0">
-                            <p className="text-xs text-muted-foreground">Seeder Awal</p>
+                            <p className="text-xs text-muted-foreground">Tim & Katalog Toko</p>
                             <p className="text-sm font-semibold tabular-nums text-foreground">
-                                {systemStatus.rolesCount} Role · {systemStatus.permissionsCount}{' '}
-                                Izin
+                                {systemStatus.usersCount} Akun · {liveMetrics?.products_count ?? 0}{' '}
+                                Produk
                             </p>
                             <p className="text-[11px] text-muted-foreground">
-                                {systemStatus.usersCount} akun demo · {systemStatus.unitsCount}{' '}
-                                satuan · {systemStatus.categoriesCount} kategori
+                                {systemStatus.unitsCount} satuan · {systemStatus.categoriesCount}{' '}
+                                kategori
                             </p>
                         </div>
-                    </div>
+                    </Link>
 
                     <div className="flex items-start gap-3 rounded-2xl bg-surface-subtle p-3.5">
                         <Server className="mt-0.5 h-4 w-4 shrink-0 text-pink-600 dark:text-pink-400" />
@@ -595,12 +753,12 @@ export default function Overview({ systemStatus }: OverviewProps) {
                         <div className="min-w-0">
                             <p className="text-xs text-muted-foreground">Rust Sidecar (:8081)</p>
                             <p className="text-sm font-semibold text-foreground">
-                                {rustStatus.online ? 'Terhubung (OK)' : 'Belum Dijalankan'}
+                                {rustStatus.online ? 'Terhubung (OK)' : 'Mode Fallback PHP'}
                             </p>
                             <p className="truncate text-[11px] text-muted-foreground">
                                 {rustStatus.online
                                     ? `v${rustStatus.version} · uptime ${rustStatus.uptime_seconds}s`
-                                    : 'Jalankan rust-engine / Docker dev'}
+                                    : 'Parser lokal aktif'}
                             </p>
                         </div>
                     </div>

@@ -1,4 +1,5 @@
 import { ManagerPinModal } from '@/Components/ManagerPinModal';
+import { QrisFullscreenModal } from '@/Components/Pos/QrisFullscreenModal';
 import { cn, csrfFetch, formatRupiah } from '@/lib/utils';
 import type {
     ActiveShiftSummary,
@@ -13,6 +14,7 @@ import {
     BookOpen,
     CheckCircle2,
     Layers,
+    Maximize2,
     QrCode,
     ShieldCheck,
     UserPlus,
@@ -86,6 +88,7 @@ export function PosCheckoutSheet({
 
     // Manager PIN for over-limit Kasbon
     const [pinModalOpen, setPinModalOpen] = useState(false);
+    const [qrisZoomOpen, setQrisZoomOpen] = useState(false);
     const [approvedPin, setApprovedPin] = useState<string | null>(null);
     const [approverName, setApproverName] = useState<string | null>(null);
 
@@ -429,7 +432,12 @@ export function PosCheckoutSheet({
                                 NMID: {qrisConfig.nmid}
                             </p>
 
-                            <div className="my-3 flex h-32 w-32 items-center justify-center rounded-xl border-2 border-dashed border-zinc-300 bg-zinc-50">
+                            <button
+                                type="button"
+                                onClick={() => setQrisZoomOpen(true)}
+                                title="Klik untuk memperbesar QRIS layar penuh"
+                                className="group relative my-3 flex h-44 w-44 items-center justify-center rounded-xl border-2 border-dashed border-zinc-300 bg-zinc-50 transition-all hover:border-blue-500"
+                            >
                                 {qrisConfig.image_url ? (
                                     <img
                                         src={qrisConfig.image_url}
@@ -438,17 +446,26 @@ export function PosCheckoutSheet({
                                     />
                                 ) : (
                                     <div className="flex flex-col items-center text-zinc-500">
-                                        <QrCode className="h-12 w-12 text-zinc-800" />
+                                        <QrCode className="h-14 w-14 text-zinc-800" />
                                         <span className="mt-1 text-[10px] font-medium">
                                             Scan Stand QR Toko
                                         </span>
                                     </div>
                                 )}
-                            </div>
+                            </button>
 
                             <p className="font-mono text-base font-extrabold tabular-nums">
                                 Tagih: {formatRupiah(grandTotal)}
                             </p>
+
+                            <button
+                                type="button"
+                                onClick={() => setQrisZoomOpen(true)}
+                                className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-blue-600 px-4 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-blue-700"
+                            >
+                                <Maximize2 className="h-3.5 w-3.5" />
+                                <span>Tampilkan QRIS Saja (Zoom Layar Penuh)</span>
+                            </button>
                         </div>
 
                         <div>
@@ -500,9 +517,20 @@ export function PosCheckoutSheet({
                                     />
                                 </div>
                                 <div>
-                                    <label className="mb-1 block text-[11px] font-semibold text-muted-foreground">
-                                        Bayar QRIS
-                                    </label>
+                                    <div className="mb-1 flex items-center justify-between">
+                                        <label className="block text-[11px] font-semibold text-muted-foreground">
+                                            Bayar QRIS
+                                        </label>
+                                        {Number(splitQris) > 0 && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setQrisZoomOpen(true)}
+                                                className="text-[10px] font-bold text-primary hover:underline"
+                                            >
+                                                Zoom QRIS
+                                            </button>
+                                        )}
+                                    </div>
                                     <input
                                         type="number"
                                         min={0}
@@ -720,6 +748,13 @@ export function PosCheckoutSheet({
                     setApproverName(approver.name);
                     void submitCheckout(pin);
                 }}
+            />
+
+            <QrisFullscreenModal
+                open={qrisZoomOpen}
+                qrisConfig={qrisConfig}
+                amount={method === 'split' ? Number(splitQris) || grandTotal : grandTotal}
+                onClose={() => setQrisZoomOpen(false)}
             />
         </div>
     );

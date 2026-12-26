@@ -13,12 +13,14 @@ use App\Models\ProductAlias;
 use App\Models\ProductUnit;
 use App\Models\StockMovement;
 use App\Models\StockReceipt;
+use App\Models\StoreSetting;
 use App\Models\Supplier;
 use App\Models\Unit;
 use App\Models\User;
 use App\Services\LocalExcelFallbackParser;
 use App\Services\ReceiptVisionService;
 use App\Services\RustEngineClient;
+use App\Services\SimpleXlsxWriter;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -29,7 +31,6 @@ use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
-use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class StockInController extends Controller
 {
@@ -62,7 +63,13 @@ class StockInController extends Controller
             ->orderByDesc('id')
             ->limit(25)
             ->get()
-            ->map(function (StockMovement $m) use ($canViewCost): array {
+            ->map(function (StockMovement $m) use ($canViewCost, $user): array {
+                $tz = $user->store?->timezone ?? 'Asia/Jakarta';
+                $tzAbbr = match ($tz) {
+                    'Asia/Makassar' => 'WITA',
+                    'Asia/Jayapura' => 'WIT',
+                    default => 'WIB',
+                };
                 $row = [
                     'id' => $m->id,
                     'product_name' => $m->product?->name,
@@ -74,6 +81,7 @@ class StockInController extends Controller
                     'notes' => $m->notes,
                     'creator_name' => $m->creator?->name,
                     'created_at' => $m->created_at?->toIso8601String(),
+                    'created_at_wib' => $m->created_at?->copy()->setTimezone($tz)->format('d/m/Y H:i')." {$tzAbbr}",
                 ];
 
                 if ($canViewCost) {
@@ -252,31 +260,22 @@ class StockInController extends Controller
         return response()->json($parsed);
     }
 
-    public function downloadExcelTemplate(): StreamedResponse
+    public function downloadExcelTemplate(SimpleXlsxWriter $xlsx): BinaryFileResponse
     {
-        $headers = [
-            'Content-Type' => 'text/csv; charset=UTF-8',
-            'Content-Disposition' => 'attachment; filename="mycasier-template-stok-masuk.csv"',
-        ];
+        $headers = ['sku', 'nama_barang', 'satuan', 'isi_kemasan', 'qty', 'harga_beli', 'diskon'];
 
         $rows = [
-            ['sku', 'nama_barang', 'satuan', 'isi_kemasan', 'qty', 'harga_beli', 'diskon'],
-            ['IDM-GRG-01', 'Indomie Goreng Original', 'dus', '40', '2', '120000', '0'],
-            ['BRS-RMS-01', 'Beras Ramos Super Curah', 'kg', '1', '25', '13400', '0'],
-            ['TLR-AYM-01', 'Telur Ayam Negeri', 'kg', '1', '10', '26500', '0'],
+            ['IDM-GRG-01', 'Indomie Goreng Original', 'dus', 40, 2, 120000, 0],
+            ['BRS-RMS-01', 'Beras Ramos Super Curah', 'kg', 1, 25, 13400, 0],
+            ['TLR-AYM-01', 'Telur Ayam Negeri', 'kg', 1, 10, 26500, 0],
         ];
 
-        return response()->stream(function () use ($rows): void {
-            $out = fopen('php://output', 'wb');
-            if (! $out) {
-                return;
-            }
-            fwrite($out, "\xEF\xBB\xBF");
-            foreach ($rows as $row) {
-                fputcsv($out, $row);
-            }
-            fclose($out);
-        }, 200, $headers);
+        return $xlsx->download(
+            'mycasier-template-stok-masuk.xlsx',
+            'Template Stok Masuk',
+            $headers,
+            $rows,
+        );
     }
 
     public function extractAiReceipt(
@@ -393,6 +392,157 @@ class StockInController extends Controller
 
         return response()->json([
             'product' => (new ProductResource($product))->resolve($request),
+        ], 201);
+    }
+
+    /**
+     * Auto-create multiple missing catalog products in 1 click from Stock-In (Manual, Excel, or AI Nota).
+     */
+    public function quickCreateProductsBatch(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $storeId = $user->store_id;
+
+        $validated = $request->validate([
+            'items' => ['required', 'array', 'min:1', 'max:100'],
+            'items.*.name' => ['required', 'string', 'max:200'],
+            'items.*.sku' => ['nullable', 'string', 'max:60'],
+            'items.*.unit_code' => ['nullable', 'string', 'max:20'],
+            'items.*.conversion_factor' => ['nullable', 'numeric', 'gt:0'],
+            'items.*.unit_buy_price' => ['nullable', 'numeric', 'min:0'],
+            'items.*.base_sell_price' => ['nullable', 'numeric', 'min:0'],
+        ]);
+
+        $roundingStep = (int) ((StoreSetting::query()
+            ->where('store_id', $storeId)
+            ->where('namespace', 'inventory_rules')
+            ->value('payload')['sell_price_rounding_step'] ?? 500) ?: 500);
+
+        $unitsByCode = Unit::query()
+            ->where('store_id', $storeId)
+            ->get()
+            ->keyBy(fn (Unit $u): string => strtolower($u->code));
+
+        $pcsUnit = $unitsByCode->get('pcs') ?? $unitsByCode->first();
+
+        $createdProducts = DB::transaction(function () use ($validated, $user, $storeId, $unitsByCode, $pcsUnit, $roundingStep, $request): array {
+            $results = [];
+
+            foreach ($validated['items'] as $item) {
+                $cleanName = trim((string) $item['name']);
+                if ($cleanName === '') {
+                    continue;
+                }
+
+                // Reuse existing product if exact name or SKU already exists in store
+                $rawSku = ! empty($item['sku']) ? strtoupper(trim((string) $item['sku'])) : '';
+                $existing = Product::query()
+                    ->where('store_id', $storeId)
+                    ->where(function ($q) use ($cleanName, $rawSku): void {
+                        $q->whereRaw('LOWER(name) = ?', [strtolower($cleanName)]);
+                        if ($rawSku !== '') {
+                            $q->orWhereRaw('LOWER(sku) = ?', [strtolower($rawSku)]);
+                        }
+                    })
+                    ->with(['category', 'baseUnit', 'productUnits.unit'])
+                    ->first();
+
+                if ($existing) {
+                    $results[] = $existing;
+
+                    continue;
+                }
+
+                $sku = $rawSku !== '' ? $rawSku : 'PRD-'.strtoupper(Str::random(6));
+                while (Product::query()->where('store_id', $storeId)->where('sku', $sku)->exists()) {
+                    $sku = 'PRD-'.strtoupper(Str::random(6));
+                }
+
+                $unitCode = strtolower(trim((string) ($item['unit_code'] ?? 'pcs')));
+                $conv = max(0.0001, (float) ($item['conversion_factor'] ?? 1));
+                $matchedUnitModel = $unitsByCode->get($unitCode);
+
+                // Determine base unit vs packaging unit
+                $isBaseDirect = $conv <= 1.0001 && $matchedUnitModel !== null
+                    && in_array($unitCode, ['pcs', 'kg', 'gr', 'ons', 'ltr'], true);
+
+                $baseUnitModel = $isBaseDirect
+                    ? $matchedUnitModel
+                    : ($pcsUnit ?? $matchedUnitModel);
+
+                $unitBuy = max(0.0, (float) ($item['unit_buy_price'] ?? 0));
+                $estBaseCost = $conv > 0 ? ($unitBuy / $conv) : $unitBuy;
+
+                if (isset($item['base_sell_price']) && (float) $item['base_sell_price'] > 0) {
+                    $baseSell = (float) $item['base_sell_price'];
+                } elseif ($estBaseCost > 0) {
+                    $baseSell = ceil(($estBaseCost / 0.88) / $roundingStep) * $roundingStep;
+                } else {
+                    $baseSell = 0.0;
+                }
+
+                $product = Product::query()->create([
+                    'store_id' => $storeId,
+                    'category_id' => null,
+                    'base_unit_id' => $baseUnitModel->id,
+                    'sku' => $sku,
+                    'name' => $cleanName,
+                    'stock_qty' => '0.0000',
+                    'min_stock_qty' => '5.0000',
+                    'avg_cost' => '0.0000',
+                    'last_buy_cost' => '0.0000',
+                    'is_pinned_pos' => false,
+                    'allow_negative_stock' => false,
+                    'is_active' => true,
+                ]);
+
+                ProductUnit::query()->create([
+                    'store_id' => $storeId,
+                    'product_id' => $product->id,
+                    'unit_id' => $baseUnitModel->id,
+                    'is_base' => true,
+                    'conversion_factor' => '1.0000',
+                    'barcode' => null,
+                    'sell_price' => number_format($baseSell, 2, '.', ''),
+                    'is_default_pos_unit' => true,
+                ]);
+
+                if (! $isBaseDirect && $matchedUnitModel !== null && $matchedUnitModel->id !== $baseUnitModel->id && $conv > 1.0001) {
+                    $packSell = $baseSell > 0
+                        ? ceil(($baseSell * $conv * 0.96) / $roundingStep) * $roundingStep
+                        : max(0.0, $unitBuy);
+
+                    ProductUnit::query()->create([
+                        'store_id' => $storeId,
+                        'product_id' => $product->id,
+                        'unit_id' => $matchedUnitModel->id,
+                        'is_base' => false,
+                        'conversion_factor' => number_format($conv, 4, '.', ''),
+                        'barcode' => null,
+                        'sell_price' => number_format($packSell, 2, '.', ''),
+                        'is_default_pos_unit' => false,
+                    ]);
+                }
+
+                AuditLog::record(
+                    storeId: $storeId,
+                    eventType: 'product.auto_created_from_stock_in',
+                    actorId: $user->id,
+                    auditableType: Product::class,
+                    auditableId: $product->id,
+                    newValues: ['sku' => $product->sku, 'name' => $product->name],
+                    ipAddress: $request->ip(),
+                );
+
+                $results[] = $product->load(['category', 'baseUnit', 'productUnits.unit']);
+            }
+
+            return $results;
+        });
+
+        return response()->json([
+            'products' => ProductResource::collection($createdProducts)->resolve($request),
         ], 201);
     }
 

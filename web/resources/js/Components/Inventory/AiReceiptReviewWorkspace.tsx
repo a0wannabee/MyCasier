@@ -79,6 +79,7 @@ export function AiReceiptReviewWorkspace({
     const [quickPackConv, setQuickPackConv] = useState('12');
     const [quickPackPrice, setQuickPackPrice] = useState('');
     const [quickSaving, setQuickSaving] = useState(false);
+    const [batchCreating, setBatchCreating] = useState(false);
     const [quickError, setQuickError] = useState<string | null>(null);
 
     const handlePhotoSelected = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -231,9 +232,6 @@ export function AiReceiptReviewWorkspace({
         }
     };
 
-    const mappedCount = rows.filter(
-        (r) => r.selected_product_id && r.selected_product_unit_id,
-    ).length;
     const greenCount = rows.filter(
         (r) => r.match_status === 'exact_alias' || r.match_status === 'high_confidence',
     ).length;
@@ -241,14 +239,11 @@ export function AiReceiptReviewWorkspace({
     const blueCount = rows.filter((r) => r.match_status === 'new_product').length;
 
     const invalidQtyCount = rows.filter(
-        (r) =>
-            r.selected_product_id &&
-            r.selected_product_unit_id &&
-            (!(Number(r.qty_input) > 0) || !Number.isFinite(Number(r.qty_input))),
+        (r) => !(Number(r.qty_input) > 0) || !Number.isFinite(Number(r.qty_input)),
     ).length;
 
-    const handleContinueToPricing = () => {
-        if (!extraction) {
+    const handleContinueToPricing = async () => {
+        if (!extraction || batchCreating) {
             return;
         }
         if (invalidQtyCount > 0) {
@@ -258,48 +253,122 @@ export function AiReceiptReviewWorkspace({
             return;
         }
 
-        const draftItems: StockInDraftItem[] = [];
-        for (const row of rows) {
-            if (!row.selected_product_id || !row.selected_product_unit_id) {
-                continue;
-            }
-            const prod = products.find((p) => p.id === row.selected_product_id);
-            const selectedUnit = prod?.units.find(
-                (u) => u.id === row.selected_product_unit_id,
+        setBatchCreating(true);
+        setError(null);
+
+        try {
+            let currentCatalog = [...products];
+            let currentRows = [...rows];
+
+            // Auto-create any unmatched rows as new catalog products automatically!
+            const unmatched = currentRows.filter(
+                (r) => !r.selected_product_id && r.raw_ocr_text.trim() !== '',
             );
-            const baseUnit = prod?.units.find((u) => u.is_base) ?? prod?.units[0];
 
-            if (!prod || !selectedUnit || !baseUnit) {
-                continue;
+            if (unmatched.length > 0) {
+                const res = await csrfFetch('/stock-in/quick-products-batch', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        items: unmatched.map((r) => ({
+                            name: r.raw_ocr_text.trim(),
+                            unit_code: r.matched_unit_code ?? r.raw_unit ?? 'pcs',
+                            conversion_factor: 1,
+                            unit_buy_price: Number(r.unit_buy_price) || 0,
+                        })),
+                    }),
+                });
+
+                const json = (await res.json()) as {
+                    products?: ProductItem[];
+                    message?: string;
+                };
+
+                if (!res.ok || !json.products) {
+                    setError(json.message ?? 'Gagal membuat produk baru otomatis dari hasil AI.');
+                    return;
+                }
+
+                for (const created of json.products) {
+                    if (!currentCatalog.some((p) => p.id === created.id)) {
+                        currentCatalog = [created, ...currentCatalog];
+                        onProductQuickCreated(created);
+                    }
+                }
+
+                currentRows = currentRows.map((r) => {
+                    if (r.selected_product_id) {
+                        return r;
+                    }
+                    const found = currentCatalog.find(
+                        (p) => p.name.trim().toLowerCase() === r.raw_ocr_text.trim().toLowerCase(),
+                    );
+                    if (!found) {
+                        return r;
+                    }
+                    const unitChoice =
+                        found.units.find((u) => !u.is_base) ??
+                        found.units.find((u) => u.is_base) ??
+                        found.units[0];
+                    return {
+                        ...r,
+                        selected_product_id: found.id,
+                        selected_product_unit_id: unitChoice?.id ?? null,
+                        match_status: 'high_confidence',
+                    };
+                });
+                setRows(currentRows);
             }
 
-            draftItems.push({
-                localKey: `ai-draft-${row.rowKey}`,
-                product_id: prod.id,
-                product_unit_id: selectedUnit.id ?? 0,
-                raw_ocr_text: row.raw_ocr_text,
-                raw_unit_hint: row.raw_unit,
-                ai_confidence: row.confidence_score,
-                qty_input: row.qty_input,
-                conversion_factor: selectedUnit.is_base
-                    ? '1'
-                    : String(Number(selectedUnit.conversion_factor)),
-                save_conversion_as_default: false,
-                unit_buy_price: row.unit_buy_price,
-                line_discount: row.line_discount || '0',
-                confirmed_base_sell_price: String(Number(baseUnit.sell_price)),
-                confirmed_packaging_sell_price: String(Number(selectedUnit.sell_price)),
-            });
-        }
+            const draftItems: StockInDraftItem[] = [];
+            for (const row of currentRows) {
+                if (!row.selected_product_id) {
+                    continue;
+                }
+                const prod = currentCatalog.find((p) => p.id === row.selected_product_id);
+                const selectedUnit =
+                    (row.selected_product_unit_id
+                        ? prod?.units.find((u) => u.id === row.selected_product_unit_id)
+                        : undefined) ??
+                    prod?.units.find((u) => !u.is_base) ??
+                    prod?.units.find((u) => u.is_base) ??
+                    prod?.units[0];
+                const baseUnit = prod?.units.find((u) => u.is_base) ?? prod?.units[0];
 
-        if (draftItems.length > 0) {
-            onLoadToConfirm({
-                items: draftItems,
-                sourceFilePath: extraction.archived_webp_path,
-                supplierInvoiceNo: extraction.supplier_invoice_no,
-                invoiceDate: extraction.invoice_date,
-                rawExtraction: extraction.raw_extraction,
-            });
+                if (!prod || !selectedUnit || !baseUnit) {
+                    continue;
+                }
+
+                draftItems.push({
+                    localKey: `ai-draft-${row.rowKey}`,
+                    product_id: prod.id,
+                    product_unit_id: selectedUnit.id ?? 0,
+                    raw_ocr_text: row.raw_ocr_text,
+                    raw_unit_hint: row.raw_unit,
+                    ai_confidence: row.confidence_score,
+                    qty_input: row.qty_input,
+                    conversion_factor: selectedUnit.is_base
+                        ? '1'
+                        : String(Number(selectedUnit.conversion_factor)),
+                    save_conversion_as_default: false,
+                    unit_buy_price: row.unit_buy_price,
+                    line_discount: row.line_discount || '0',
+                    confirmed_base_sell_price: String(Number(baseUnit.sell_price)),
+                    confirmed_packaging_sell_price: String(Number(selectedUnit.sell_price)),
+                });
+            }
+
+            if (draftItems.length > 0) {
+                onLoadToConfirm({
+                    items: draftItems,
+                    sourceFilePath: extraction.archived_webp_path,
+                    supplierInvoiceNo: extraction.supplier_invoice_no,
+                    invoiceDate: extraction.invoice_date,
+                    rawExtraction: extraction.raw_extraction,
+                });
+            }
+        } finally {
+            setBatchCreating(false);
         }
     };
 
@@ -468,11 +537,15 @@ export function AiReceiptReviewWorkspace({
 
                             <button
                                 type="button"
-                                disabled={mappedCount === 0}
-                                onClick={handleContinueToPricing}
+                                disabled={rows.length === 0 || batchCreating}
+                                onClick={() => void handleContinueToPricing()}
                                 className="inline-flex h-11 items-center justify-center gap-2 rounded-full bg-nav-active px-5 text-xs font-medium text-nav-active-foreground shadow-sm hover:opacity-90 disabled:opacity-40"
                             >
-                                <span>Konfirmasi Isi & Harga ({mappedCount})</span>
+                                <span>
+                                    {batchCreating
+                                        ? 'Membuat Produk Baru Otomatis...'
+                                        : `Buat Produk Baru Otomatis & Lanjut (${rows.length})`}
+                                </span>
                                 <ArrowRight className="h-3.5 w-3.5" />
                             </button>
                         </div>

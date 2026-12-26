@@ -1,5 +1,5 @@
 import { AppShell } from '@/Layouts/AppShell';
-import { cn, formatRupiah } from '@/lib/utils';
+import { cn, formatDateTimeWib, formatRupiah } from '@/lib/utils';
 import { Head, router, useForm } from '@inertiajs/react';
 import {
     AlertTriangle,
@@ -130,6 +130,7 @@ interface FinancePageProps {
         approver_name: string | null;
         new_values: Record<string, unknown> | null;
         created_at: string | null;
+        created_at_wib?: string | null;
     }>;
     hasOpenShift: boolean;
 }
@@ -1088,8 +1089,8 @@ export default function FinanceIndex({
                                         </span>
                                     )}
                                 </div>
-                                <span className="font-mono text-[11px] text-muted-foreground">
-                                    {log.created_at ? new Date(log.created_at).toLocaleString('id-ID') : '-'}
+                                <span className="font-mono text-[11px] font-medium text-muted-foreground">
+                                    {log.created_at_wib ?? formatDateTimeWib(log.created_at)}
                                 </span>
                             </div>
                         ))}

@@ -60,11 +60,11 @@ class SettingsController extends Controller
         $hasApiKey = ! empty($aiVision['api_key_encrypted']) || trim((string) env('GEMINI_API_KEY', '')) !== '';
         $aiProvider = (string) ($aiVision['provider'] ?? 'gemini');
         $rawAiModel = (string) ($aiVision['model'] ?? '');
-        // Auto-upgrade unconfigured legacy placeholder slug to active Google AI Studio model
-        if (! $hasApiKey && in_array($rawAiModel, ['', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'], true)) {
-            $effectiveAiModel = $aiProvider === 'openai' ? 'gpt-4o-mini' : 'gemini-2.5-flash';
+        $retiredGemini = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash', 'gemini-2.0-flash-lite', 'gemini-1.5-flash'];
+        if ($aiProvider === 'gemini' && ($rawAiModel === '' || in_array($rawAiModel, $retiredGemini, true))) {
+            $effectiveAiModel = 'gemini-3.5-flash-lite';
         } else {
-            $effectiveAiModel = $rawAiModel !== '' ? $rawAiModel : ($aiProvider === 'openai' ? 'gpt-4o-mini' : 'gemini-2.5-flash');
+            $effectiveAiModel = $rawAiModel !== '' ? $rawAiModel : ($aiProvider === 'openai' ? 'gpt-4o-mini' : 'gemini-3.5-flash-lite');
         }
 
         $activeUsersCount = User::query()
@@ -336,7 +336,7 @@ class SettingsController extends Controller
         /** @var User $user */
         $user = $request->user();
         $provider = $validated['provider'];
-        $requestedModel = preg_replace('#^models/#', '', trim($validated['model'])) ?: 'gemini-2.5-flash';
+        $requestedModel = preg_replace('#^models/#', '', trim($validated['model'])) ?: 'gemini-3.5-flash-lite';
 
         $apiKey = trim((string) ($validated['api_key'] ?? ''));
         if ($apiKey === '') {
@@ -397,7 +397,11 @@ class SettingsController extends Controller
                         && in_array('generateContent', $m['supportedGenerationMethods'] ?? [], true))
                     ->map(fn ($m): string => (string) preg_replace('#^models/#', '', (string) ($m['name'] ?? '')))
                     ->filter(fn (string $name): bool => str_starts_with($name, 'gemini-')
+                        && ! str_starts_with($name, 'gemini-2.5-')
+                        && ! str_starts_with($name, 'gemini-2.0-')
                         && ! str_contains($name, 'tts')
+                        && ! str_contains($name, 'transcribe')
+                        && ! str_contains($name, 'robotics')
                         && ! str_contains($name, 'embedding')
                         && ! str_contains($name, 'aqa'))
                     ->unique()
@@ -405,11 +409,11 @@ class SettingsController extends Controller
                     ->all();
 
                 $preferred = [
-                    'gemini-2.5-flash',
-                    'gemini-2.5-flash-lite',
-                    'gemini-2.5-pro',
-                    'gemini-2.0-flash',
-                    'gemini-2.0-flash-lite',
+                    'gemini-3.5-flash-lite',
+                    'gemini-3.5-flash',
+                    'gemini-3.8-flash',
+                    'gemini-flash-lite-latest',
+                    'gemini-flash-latest',
                 ];
 
                 usort($rawModels, function (string $a, string $b) use ($preferred): int {
@@ -428,8 +432,22 @@ class SettingsController extends Controller
                     return strcmp($b, $a);
                 });
 
-                $modelValid = in_array($requestedModel, $rawModels, true);
-                $suggested = $rawModels[0] ?? 'gemini-2.5-flash';
+                // Live probe generateContent on requestedModel to ensure it is not retired for new users
+                $probeRes = Http::timeout(10)
+                    ->acceptJson()
+                    ->withHeaders(['x-goog-api-key' => $apiKey])
+                    ->post("https://generativelanguage.googleapis.com/v1beta/models/{$requestedModel}:generateContent", [
+                        'contents' => [['parts' => [['text' => 'OK']]]],
+                        'generationConfig' => ['maxOutputTokens' => 3],
+                    ]);
+
+                $latencyMs = (int) round((microtime(true) - $startedAt) * 1000);
+                $modelValid = $probeRes->successful();
+                $suggested = in_array('gemini-3.5-flash-lite', $rawModels, true)
+                    ? 'gemini-3.5-flash-lite'
+                    : ($rawModels[0] ?? 'gemini-3.5-flash-lite');
+
+                $probeErr = $modelValid ? '' : (string) data_get($probeRes->json(), 'error.message', '');
 
                 return response()->json([
                     'ok' => true,
@@ -439,8 +457,8 @@ class SettingsController extends Controller
                     'suggested_model' => $suggested,
                     'available_models' => array_slice($rawModels, 0, 12),
                     'message' => $modelValid
-                        ? "Koneksi Google Gemini berhasil ({$latencyMs} ms)! Model '{$requestedModel}' aktif & siap membaca foto nota."
-                        : "API Key valid ({$latencyMs} ms), tetapi model '{$requestedModel}' tidak tersedia di akun Google AI Studio ini. Klik salah satu model tersedia di bawah (disarankan: {$suggested}) lalu klik Simpan.",
+                        ? "Koneksi & generateContent Google Gemini berhasil ({$latencyMs} ms)! Model '{$requestedModel}' siap membaca foto nota."
+                        : "API Key valid ({$latencyMs} ms), tetapi model '{$requestedModel}' tidak dapat dipakai".($probeErr !== '' ? " ({$probeErr})" : '').". Klik model '{$suggested}' di bawah lalu klik Simpan.",
                 ]);
             }
 
