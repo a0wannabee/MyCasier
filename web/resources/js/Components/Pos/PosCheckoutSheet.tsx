@@ -29,6 +29,7 @@ interface PosCheckoutSheetProps {
     subtotal: number;
     headerDiscount: number;
     taxAmount: number;
+    canManualDiscount?: boolean;
     grandTotal: number;
     customers: CustomerItem[];
     selectedCustomerId: number | null;
@@ -61,6 +62,7 @@ export function PosCheckoutSheet({
     subtotal,
     headerDiscount,
     taxAmount,
+    canManualDiscount = false,
     grandTotal,
     customers,
     selectedCustomerId,
@@ -237,8 +239,7 @@ export function PosCheckoutSheet({
                 body: JSON.stringify({
                     client_uuid: clientUuid,
                     customer_id: selectedCustomerId,
-                    discount_amount: headerDiscount,
-                    tax_amount: taxAmount,
+                    discount_amount: canManualDiscount ? headerDiscount : 0,
                     rounding_amount: 0,
                     payment_method: method,
                     paid_cash: paidCashVal,
@@ -320,19 +321,27 @@ export function PosCheckoutSheet({
                         </p>
                     </div>
 
-                    <div className="flex items-center gap-2">
-                        <label className="text-[11px] font-medium text-muted-foreground">
-                            Diskon Nota
-                        </label>
-                        <input
-                            type="number"
-                            min={0}
-                            max={subtotal}
-                            value={headerDiscount}
-                            onChange={(e) => onChangeHeaderDiscount(Number(e.target.value) || 0)}
-                            className="h-9 w-28 rounded-xl border border-border bg-card px-2.5 text-right font-mono text-xs font-semibold tabular-nums text-foreground focus:border-primary focus:outline-none"
-                        />
-                    </div>
+                    {canManualDiscount ? (
+                        <div className="flex items-center gap-2">
+                            <label className="text-[11px] font-medium text-muted-foreground">
+                                Diskon Nota
+                            </label>
+                            <input
+                                type="number"
+                                min={0}
+                                max={subtotal}
+                                value={headerDiscount}
+                                onChange={(e) => onChangeHeaderDiscount(Number(e.target.value) || 0)}
+                                className="h-9 w-28 rounded-xl border border-border bg-card px-2.5 text-right font-mono text-xs font-semibold tabular-nums text-foreground focus:border-primary focus:outline-none"
+                            />
+                        </div>
+                    ) : (
+                        taxAmount > 0 && (
+                            <span className="text-xs font-medium text-muted-foreground">
+                                Termasuk Pajak: {formatRupiah(taxAmount)}
+                            </span>
+                        )
+                    )}
                 </div>
 
                 {/* 4 Payment Method Pills */}

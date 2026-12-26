@@ -78,6 +78,7 @@ class SettingsController extends Controller
                 'block_zero_cost_sale' => (bool) ($inventoryRules['block_zero_cost_sale'] ?? true),
                 'sell_price_rounding_step' => (int) ($inventoryRules['sell_price_rounding_step'] ?? 500),
                 'default_customer_credit_limit' => (float) ($inventoryRules['default_customer_credit_limit'] ?? 0),
+                'tax_rate_percent' => (float) ($inventoryRules['tax_rate_percent'] ?? 0),
             ],
             'qris' => [
                 'merchant_name' => $qris['merchant_name'] ?? $store->name,
@@ -170,6 +171,7 @@ class SettingsController extends Controller
             'block_zero_cost_sale' => ['boolean'],
             'sell_price_rounding_step' => ['required', 'integer', 'in:100,500,1000'],
             'default_customer_credit_limit' => ['nullable', 'numeric', 'min:0'],
+            'tax_rate_percent' => ['nullable', 'numeric', 'min:0', 'max:100'],
         ]);
 
         /** @var User $user */
@@ -182,12 +184,13 @@ class SettingsController extends Controller
                     'block_zero_cost_sale' => (bool) ($validated['block_zero_cost_sale'] ?? true),
                     'sell_price_rounding_step' => (int) $validated['sell_price_rounding_step'],
                     'default_customer_credit_limit' => (float) ($validated['default_customer_credit_limit'] ?? 0),
+                    'tax_rate_percent' => (float) ($validated['tax_rate_percent'] ?? 0),
                 ],
                 'updated_by' => $user->id,
             ]
         );
 
-        return back()->with('success', 'Aturan HPP, plafon awal pelanggan, & pembulatan harga jual disimpan.');
+        return back()->with('success', 'Aturan HPP, tarif pajak, plafon awal pelanggan, & pembulatan disimpan.');
     }
 
     public function updateQris(Request $request): RedirectResponse
@@ -294,6 +297,7 @@ class SettingsController extends Controller
 
         $oldPerms = $role->permissions()->pluck('slug')->all();
         $role->permissions()->sync($validated['permission_ids']);
+        User::flushRolePermissionCache($role->id);
         $newPerms = $role->permissions()->pluck('slug')->all();
 
         AuditLog::record(

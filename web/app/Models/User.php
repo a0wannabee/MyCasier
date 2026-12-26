@@ -93,6 +93,11 @@ class User extends Authenticatable
         return in_array($permissionSlug, $this->permissionSlugs(), true);
     }
 
+    public static function flushRolePermissionCache(int $roleId): void
+    {
+        Cache::forget("role_permissions:{$roleId}");
+    }
+
     public function canViewHistoricalCost(): bool
     {
         return $this->hasPermission('finance.view_dashboard');

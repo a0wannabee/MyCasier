@@ -6,6 +6,7 @@ use App\Actions\Finance\FinanceReportService;
 use App\Actions\Pos\ShiftService;
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
+use App\Models\CashDrawerLog;
 use App\Models\FinancialEntry;
 use App\Models\Product;
 use App\Models\QrisReconciliation;
@@ -132,6 +133,23 @@ class FinanceController extends Controller
                 'created_at' => $a->created_at?->toIso8601String(),
             ])->values()->all();
 
+        $pendingDrawerLogs = CashDrawerLog::query()
+            ->with('shift.user')
+            ->where('type', 'cash_out')
+            ->whereNull('approved_by')
+            ->orderByDesc('created_at')
+            ->limit(30)
+            ->get()
+            ->map(fn (CashDrawerLog $l): array => [
+                'id' => $l->id,
+                'cashier_shift_id' => $l->cashier_shift_id,
+                'cashier_name' => $l->shift?->user?->name ?? 'Kasir',
+                'shift_status' => $l->shift?->status ?? 'closed',
+                'amount' => (string) $l->amount,
+                'reason' => $l->reason,
+                'created_at' => $l->created_at?->toIso8601String(),
+            ])->values()->all();
+
         $activeShift = $this->shiftService->getActiveShift($user);
 
         return Inertia::render('Finance/Index', [
@@ -140,10 +158,21 @@ class FinanceController extends Controller
             'entries' => $entries,
             'reconciliations' => $reconciliations,
             'damageLogs' => $damageLogs,
+            'pendingDrawerLogs' => $pendingDrawerLogs,
             'products' => $products,
             'auditLogs' => $auditLogs,
             'hasOpenShift' => $activeShift !== null,
         ]);
+    }
+
+    public function approveDrawerLog(Request $request, CashDrawerLog $cashDrawerLog): RedirectResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        $this->shiftService->approveDrawerLog($user, $cashDrawerLog, $request->ip());
+
+        return back()->with('success', 'Pengajuan Kas Keluar laci disetujui & saldo shift diperbarui.');
     }
 
     public function storeEntry(Request $request): RedirectResponse

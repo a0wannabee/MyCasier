@@ -8,6 +8,7 @@ use App\Models\CustomerDebt;
 use App\Models\Product;
 use App\Models\ProductUnit;
 use App\Models\StockMovement;
+use App\Models\StoreSetting;
 use App\Models\Transaction;
 use App\Models\TransactionReturn;
 use App\Models\User;
@@ -156,19 +157,31 @@ class DaySixKasbonVoidReturnTest extends TestCase
 
     public function test_prorated_partial_return_separates_tax_allows_null_shift_for_debt_reduction_and_avoids_double_count_on_damaged_goods(): void
     {
+        $manajer = User::query()->where('username', 'manajer')->firstOrFail();
         $kasir = User::query()->where('username', 'kasir')->firstOrFail();
         $indomie = Product::query()->where('sku', 'IDM-GRG-01')->firstOrFail();
         $pcsUnit = ProductUnit::query()->where('product_id', $indomie->id)->where('is_base', true)->firstOrFail();
         $customer = Customer::query()->where('code', 'CUST-001')->firstOrFail();
 
-        $this->actingAs($kasir)->postJson('/pos/shifts/open', ['opening_cash' => 100000])->assertCreated();
+        // Enable 10% server-side sales tax in store_settings
+        StoreSetting::query()
+            ->where('store_id', $manajer->store_id)
+            ->where('namespace', 'inventory_rules')
+            ->update([
+                'payload' => [
+                    'block_zero_cost_sale' => true,
+                    'sell_price_rounding_step' => 500,
+                    'tax_rate_percent' => 10,
+                ],
+            ]);
 
-        // Buy 10 pcs = subtotal 35.000, header discount 3.500 (10%), tax 3.150 -> grand_total = 34.650 (Kasbon)
-        $txRes = $this->actingAs($kasir)->postJson('/pos/checkout', [
+        $this->actingAs($manajer)->postJson('/pos/shifts/open', ['opening_cash' => 100000])->assertCreated();
+
+        // Manager buys 10 pcs = subtotal 35.000, manual header discount 3.500 (10%), server 10% tax = 3.150 -> grand_total = 34.650 (Kasbon)
+        $txRes = $this->actingAs($manajer)->postJson('/pos/checkout', [
             'client_uuid' => (string) Str::uuid(),
             'customer_id' => $customer->id,
             'discount_amount' => 3500,
-            'tax_amount' => 3150,
             'payment_method' => 'debt',
             'paid_cash' => 0,
             'cash_received' => 0,
@@ -182,8 +195,8 @@ class DaySixKasbonVoidReturnTest extends TestCase
         $txId = (int) $txRes->json('transaction.id');
         $txItemId = (int) $txRes->json('transaction.items.0.id');
 
-        // Close shift so NO shift is open!
-        $this->actingAs($kasir)->postJson('/pos/shifts/close', ['actual_closing_cash' => 100000])->assertOk();
+        // Close manager shift so NO shift is open!
+        $this->actingAs($manajer)->postJson('/pos/shifts/close', ['actual_closing_cash' => 100000])->assertOk();
 
         // Return 5 pcs (50%) as good_restock via Debt Reduction ONLY (refund_cash = 0 -> cashier_shift_id MUST be nullable!)
         // Prorated: line_sub = 17.500, disc_share = 1.750, tax_share = 1.575 -> refund_line_total = 17.325
@@ -249,6 +262,18 @@ class DaySixKasbonVoidReturnTest extends TestCase
             ->firstOrFail();
         $this->assertSame('-2.0000', (string) $damageMovement->qty_change);
         $this->assertSame('2960.0000', (string) $damageMovement->unit_cost);
+
+        // Reset tax to 0% for the pure-cash drawer refund check below
+        StoreSetting::query()
+            ->where('store_id', $manajer->store_id)
+            ->where('namespace', 'inventory_rules')
+            ->update([
+                'payload' => [
+                    'block_zero_cost_sale' => true,
+                    'sell_price_rounding_step' => 500,
+                    'tax_rate_percent' => 0,
+                ],
+            ]);
 
         // Now verify Cash Refund on a Cash-paid invoice reduces active shift drawer accurately
         $this->actingAs($kasir)->postJson('/pos/shifts/open', ['opening_cash' => 50000])->assertCreated();

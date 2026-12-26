@@ -263,6 +263,7 @@ export interface CashDrawerLogItem {
     type: 'cash_in' | 'cash_out' | string;
     amount: string;
     reason: string;
+    is_approved?: boolean;
     created_at: string | null;
 }
 
@@ -278,6 +279,7 @@ export interface ActiveShiftSummary {
     debt_sales: string;
     cash_in: string;
     cash_out: string;
+    pending_cash_out?: string;
     drawer_logs: CashDrawerLogItem[];
 }
 
@@ -300,6 +302,7 @@ export interface ClosedShiftSummary {
         cash_refunds: string;
         cash_in: string;
         cash_out: string;
+        pending_cash_out?: string;
         expected_closing_cash: string;
         completed_count: number;
         voided_count: number;

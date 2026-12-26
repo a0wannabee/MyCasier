@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Product;
 use App\Models\ProductAlias;
+use App\Models\Store;
 use App\Models\StoreSetting;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Support\Collection;
@@ -153,13 +154,14 @@ class ReceiptVisionService
 
         // 3. Fallback Path: Direct Vision LLM from Laravel when Rust sidecar is offline locally
         $rawAi = $this->callGeminiDirectly($storedRelativePath, $aiConfig);
+        $storeTimezone = Store::query()->where('id', $storeId)->value('timezone') ?? 'Asia/Jakarta';
 
         return [
             'engine' => 'laravel-vision-fallback',
             'archived_webp_path' => $storedRelativePath,
             'supplier_name' => $rawAi['supplier_name'] ?? null,
             'supplier_invoice_no' => $rawAi['supplier_invoice_no'] ?? null,
-            'invoice_date' => $rawAi['invoice_date'] ?? now()->toDateString(),
+            'invoice_date' => $rawAi['invoice_date'] ?? now($storeTimezone)->toDateString(),
             'items' => $this->matchItemsLocally($rawAi['items'] ?? [], $supplierId, $products, $aliases),
             'raw_extraction' => $rawAi,
         ];
@@ -283,10 +285,26 @@ class ReceiptVisionService
                 }
             }
 
-            $qty = (string) ($raw['qty'] ?? '1');
-            $buyPrice = (string) ($raw['unit_buy_price'] ?? '0');
-            $discount = (string) ($raw['line_discount'] ?? '0');
-            $subtotal = (string) ($raw['subtotal'] ?? ((float) $qty * (float) $buyPrice - (float) $discount));
+            $rawQtyVal = $raw['qty'] ?? null;
+            $parsedQty = is_numeric($rawQtyVal) && (float) $rawQtyVal > 0 ? (float) $rawQtyVal : 0.0;
+            $qty = $parsedQty > 0 ? (string) $rawQtyVal : '0';
+
+            if ($parsedQty <= 0) {
+                $confidence = min($confidence, 0.45);
+                if ($matchStatus !== 'new_product') {
+                    $matchStatus = 'needs_review';
+                }
+            }
+
+            $buyPrice = is_numeric($raw['unit_buy_price'] ?? null) && (float) $raw['unit_buy_price'] >= 0
+                ? (string) $raw['unit_buy_price']
+                : '0';
+            $discount = is_numeric($raw['line_discount'] ?? null) && (float) $raw['line_discount'] >= 0
+                ? (string) $raw['line_discount']
+                : '0';
+            $subtotal = $parsedQty > 0
+                ? (string) ($raw['subtotal'] ?? max(0.0, ($parsedQty * (float) $buyPrice) - (float) $discount))
+                : '0';
 
             $results[] = [
                 'raw_ocr_text' => $rawText,

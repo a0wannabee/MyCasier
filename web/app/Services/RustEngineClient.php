@@ -15,13 +15,18 @@ class RustEngineClient
         private readonly ?int $timeoutSeconds = null,
     ) {}
 
+    private function resolveToken(): string
+    {
+        return trim($this->internalToken ?? (string) config('rust_engine.internal_token', ''));
+    }
+
     private function client(): PendingRequest
     {
         return Http::baseUrl($this->baseUrl ?? (string) config('rust_engine.base_url'))
-            ->timeout($this->timeoutSeconds ?? (int) config('rust_engine.timeout_seconds', 15))
+            ->timeout($this->timeoutSeconds ?? (int) config('rust_engine.timeout_seconds', 20))
             ->acceptJson()
             ->withHeaders([
-                'X-Internal-Token' => $this->internalToken ?? (string) config('rust_engine.internal_token'),
+                'X-Internal-Token' => $this->resolveToken(),
                 'X-Request-Id' => (string) Str::uuid(),
             ]);
     }
@@ -33,6 +38,14 @@ class RustEngineClient
      */
     public function health(): array
     {
+        if ($this->resolveToken() === '') {
+            return [
+                'online' => false,
+                'status' => 'unconfigured',
+                'error' => 'RUST_INTERNAL_TOKEN belum dikonfigurasi di .env',
+            ];
+        }
+
         try {
             $response = $this->client()->timeout(2)->get('/internal/v1/health');
 
@@ -73,6 +86,10 @@ class RustEngineClient
      */
     public function parseExcel(string $relativePath, array $columnMapping = [], array $validUnitCodes = []): ?array
     {
+        if ($this->resolveToken() === '') {
+            return null;
+        }
+
         try {
             $response = $this->client()->post('/internal/v1/excel/parse', [
                 'file_path' => $relativePath,
@@ -101,8 +118,14 @@ class RustEngineClient
      */
     public function processReceiptOcr(array $payload): ?array
     {
+        if ($this->resolveToken() === '') {
+            return null;
+        }
+
+        $ocrTimeout = $this->timeoutSeconds ?? (int) config('rust_engine.ocr_timeout_seconds', 55);
+
         try {
-            $response = $this->client()->timeout(45)->post('/internal/v1/receipt-ocr/process', $payload);
+            $response = $this->client()->timeout($ocrTimeout)->post('/internal/v1/receipt-ocr/process', $payload);
 
             if ($response->successful()) {
                 /** @var array<string, mixed> $decoded */

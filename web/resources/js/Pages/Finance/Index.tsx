@@ -106,6 +106,15 @@ interface FinancePageProps {
         creator_name: string;
         created_at: string | null;
     }>;
+    pendingDrawerLogs?: Array<{
+        id: number;
+        cashier_shift_id: number;
+        cashier_name: string;
+        shift_status: string;
+        amount: string;
+        reason: string;
+        created_at: string | null;
+    }>;
     products: Array<{
         id: number;
         sku: string;
@@ -141,6 +150,7 @@ export default function FinanceIndex({
     entries,
     reconciliations,
     damageLogs,
+    pendingDrawerLogs = [],
     products,
     auditLogs,
     hasOpenShift,
@@ -277,6 +287,47 @@ export default function FinanceIndex({
             </div>
 
             {/* Unverified Cost Guard Alert */}
+            {pendingDrawerLogs.length > 0 && (
+                <div className="mb-5 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4">
+                    <p className="mb-2.5 text-xs font-bold text-amber-900 dark:text-amber-200">
+                        Pengajuan Kas Keluar Laci Menunggu Persetujuan Manajer ({pendingDrawerLogs.length})
+                    </p>
+                    <div className="space-y-2">
+                        {pendingDrawerLogs.map((pl) => (
+                            <div
+                                key={pl.id}
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-card px-3.5 py-2.5 text-xs"
+                            >
+                                <div>
+                                    <span className="font-bold text-foreground">
+                                        {pl.cashier_name} (Shift #{pl.cashier_shift_id} • {pl.shift_status})
+                                    </span>
+                                    <p className="text-muted-foreground">{pl.reason}</p>
+                                </div>
+                                <div className="flex items-center gap-2.5">
+                                    <span className="font-mono font-bold text-rose-600">
+                                        {formatRupiah(Number(pl.amount))}
+                                    </span>
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            router.post(
+                                                `/finance/drawer-logs/${pl.id}/approve`,
+                                                {},
+                                                { preserveScroll: true },
+                                            )
+                                        }
+                                        className="rounded-full bg-emerald-600 px-3 py-1 text-[11px] font-bold text-white hover:bg-emerald-700"
+                                    >
+                                        Setujui Kas Keluar
+                                    </button>
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            )}
+
             {report.alerts.unverified_cost_tx_count > 0 && (
                 <div className="mb-5 flex items-start gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/12 px-4 py-3 text-xs text-amber-900 dark:text-amber-200">
                     <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />

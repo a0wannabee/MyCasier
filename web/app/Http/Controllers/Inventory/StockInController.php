@@ -166,20 +166,26 @@ class StockInController extends Controller
             $parsed = $fallbackParser->parse($absolutePath, $columnMapping, $validUnitCodes);
         }
 
-        // Match parsed rows against store products & product_units
+        // Match parsed rows against store products, learned aliases, & product_units (strict, no loose str_contains!)
         $products = Product::query()
             ->with(['baseUnit', 'productUnits.unit'])
             ->where('is_active', true)
             ->get();
 
-        $matchRow = function (array $row) use ($products): array {
+        $aliases = ProductAlias::query()
+            ->get()
+            ->keyBy('alias_normalized');
+
+        $matchRow = function (array $row) use ($products, $aliases): array {
             $skuOrBarcode = strtolower(trim((string) ($row['sku_or_barcode'] ?? '')));
-            $nameNeedle = strtolower(trim((string) ($row['product_name'] ?? '')));
+            $rawName = trim((string) ($row['product_name'] ?? ''));
+            $normalizedNeedle = ProductAlias::normalize($rawName);
             $unitCode = strtolower(trim((string) ($row['unit_code'] ?? 'pcs')));
 
             $matchedProduct = null;
             $matchedUnit = null;
 
+            // 1. Exact SKU or Barcode match
             if ($skuOrBarcode !== '') {
                 $matchedProduct = $products->first(function (Product $p) use ($skuOrBarcode): bool {
                     if (strtolower($p->sku) === $skuOrBarcode) {
@@ -192,11 +198,32 @@ class StockInController extends Controller
                 });
             }
 
-            if (! $matchedProduct && $nameNeedle !== '') {
+            // 2. Exact normalized product name match
+            if (! $matchedProduct && $normalizedNeedle !== '') {
                 $matchedProduct = $products->first(
-                    fn (Product $p): bool => str_contains(strtolower($p->name), $nameNeedle)
-                        || str_contains($nameNeedle, strtolower($p->name))
+                    fn (Product $p): bool => ProductAlias::normalize($p->name) === $normalizedNeedle
                 );
+            }
+
+            // 3. Exact learned product_aliases match
+            if (! $matchedProduct && $normalizedNeedle !== '' && $aliases->has($normalizedNeedle)) {
+                $aliasHit = $aliases->get($normalizedNeedle);
+                $matchedProduct = $products->firstWhere('id', $aliasHit->product_id);
+            }
+
+            // 4. High-precision similarity (>= 92% AND single unambiguous winner; never loose substring!)
+            if (! $matchedProduct && $normalizedNeedle !== '' && strlen($normalizedNeedle) >= 5) {
+                $candidates = [];
+                foreach ($products as $candidateProd) {
+                    $normTarget = ProductAlias::normalize($candidateProd->name);
+                    similar_text($normalizedNeedle, $normTarget, $pct);
+                    if ($pct >= 92.0) {
+                        $candidates[] = ['product' => $candidateProd, 'pct' => $pct];
+                    }
+                }
+                if (count($candidates) === 1) {
+                    $matchedProduct = $candidates[0]['product'];
+                }
             }
 
             if ($matchedProduct) {
