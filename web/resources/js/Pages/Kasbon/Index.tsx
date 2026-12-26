@@ -1,5 +1,5 @@
 import { AppShell } from '@/Layouts/AppShell';
-import { cn, formatRupiah } from '@/lib/utils';
+import { cn, csrfFetch, formatRupiah } from '@/lib/utils';
 import type { CustomerItem } from '@/types';
 import { Head, router, useForm } from '@inertiajs/react';
 import {
@@ -68,12 +68,6 @@ function generateUuid(): string {
         const r = (Math.random() * 16) | 0;
         return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
     });
-}
-
-function csrfToken(): string {
-    return (
-        document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') ?? ''
-    );
 }
 
 export default function KasbonIndex({
@@ -164,12 +158,10 @@ export default function KasbonIndex({
         setPayBusy(true);
         setPayError(null);
         try {
-            const res = await fetch('/kasbon/payments', {
+            const res = await csrfFetch('/kasbon/payments', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    Accept: 'application/json',
-                    'X-CSRF-TOKEN': csrfToken(),
                 },
                 body: JSON.stringify({
                     client_uuid: payUuid,

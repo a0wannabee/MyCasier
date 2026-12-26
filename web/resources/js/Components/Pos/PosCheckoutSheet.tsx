@@ -1,5 +1,5 @@
 import { ManagerPinModal } from '@/Components/ManagerPinModal';
-import { cn, formatRupiah } from '@/lib/utils';
+import { cn, csrfFetch, formatRupiah } from '@/lib/utils';
 import type {
     ActiveShiftSummary,
     CustomerItem,
@@ -45,12 +45,6 @@ interface PosCheckoutSheetProps {
         updatedCustomer: { id: number; current_debt_balance: string } | null;
         shift: ActiveShiftSummary | null;
     }) => void;
-}
-
-function csrfToken(): string {
-    return (
-        document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') ?? ''
-    );
 }
 
 const QUICK_CASH_NOTES = [10000, 20000, 50000, 100000];
@@ -167,12 +161,10 @@ export function PosCheckoutSheet({
         }
         setError(null);
         try {
-            const res = await fetch('/pos/customers/quick', {
+            const res = await csrfFetch('/pos/customers/quick', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    Accept: 'application/json',
-                    'X-CSRF-TOKEN': csrfToken(),
                 },
                 body: JSON.stringify({
                     name: newCustName.trim(),
@@ -229,12 +221,10 @@ export function PosCheckoutSheet({
 
         setSubmitting(true);
         try {
-            const res = await fetch('/pos/checkout', {
+            const res = await csrfFetch('/pos/checkout', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    Accept: 'application/json',
-                    'X-CSRF-TOKEN': csrfToken(),
                 },
                 body: JSON.stringify({
                     client_uuid: clientUuid,

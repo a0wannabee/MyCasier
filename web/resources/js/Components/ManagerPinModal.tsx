@@ -1,4 +1,4 @@
-import { cn } from '@/lib/utils';
+import { cn, csrfFetch } from '@/lib/utils';
 import { Delete, ShieldCheck, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
@@ -40,17 +40,10 @@ export function ManagerPinModal({
         setError(null);
 
         try {
-            const csrfToken =
-                document
-                    .querySelector('meta[name="csrf-token"]')
-                    ?.getAttribute('content') ?? '';
-
-            const response = await fetch('/api/auth/verify-pin', {
+            const response = await csrfFetch('/api/auth/verify-pin', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    Accept: 'application/json',
-                    'X-CSRF-TOKEN': csrfToken,
                 },
                 body: JSON.stringify({
                     pin: value,

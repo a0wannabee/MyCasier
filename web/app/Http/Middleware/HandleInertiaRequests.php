@@ -25,6 +25,7 @@ class HandleInertiaRequests extends Middleware
 
         return [
             ...parent::share($request),
+            'csrf_token' => csrf_token(),
             'appName' => config('app.name', 'MyCasier'),
             'store' => $store ? [
                 'id' => $store->id,

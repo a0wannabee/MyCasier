@@ -1,4 +1,4 @@
-import { cn, formatRupiah } from '@/lib/utils';
+import { cn, csrfFetch, formatRupiah } from '@/lib/utils';
 import type { ActiveShiftSummary, ClosedShiftSummary } from '@/types';
 import {
     ArrowDownCircle,
@@ -22,12 +22,6 @@ interface ShiftModalProps {
 }
 
 const QUICK_OPENING_CASH = [100000, 200000, 300000, 500000];
-
-function csrfToken(): string {
-    return (
-        document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') ?? ''
-    );
-}
 
 export function ShiftModal({
     open,
@@ -61,12 +55,10 @@ export function ShiftModal({
         setLoading(true);
         setError(null);
         try {
-            const res = await fetch('/pos/shifts/open', {
+            const res = await csrfFetch('/pos/shifts/open', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    Accept: 'application/json',
-                    'X-CSRF-TOKEN': csrfToken(),
                 },
                 body: JSON.stringify({ opening_cash: Number(openingCash) || 0 }),
             });
@@ -98,12 +90,10 @@ export function ShiftModal({
         setLoading(true);
         setError(null);
         try {
-            const res = await fetch('/pos/shifts/drawer-log', {
+            const res = await csrfFetch('/pos/shifts/drawer-log', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    Accept: 'application/json',
-                    'X-CSRF-TOKEN': csrfToken(),
                 },
                 body: JSON.stringify({
                     type: logType,
@@ -140,12 +130,10 @@ export function ShiftModal({
         setLoading(true);
         setError(null);
         try {
-            const res = await fetch('/pos/shifts/close', {
+            const res = await csrfFetch('/pos/shifts/close', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    Accept: 'application/json',
-                    'X-CSRF-TOKEN': csrfToken(),
                 },
                 body: JSON.stringify({
                     actual_closing_cash: Number(actualClosingCash),

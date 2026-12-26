@@ -9,7 +9,7 @@ import {
     subscribePrinter,
     type PrinterConnectionState,
 } from '@/lib/thermalPrinter';
-import { cn, formatQty, formatRupiah } from '@/lib/utils';
+import { cn, csrfFetch, formatQty, formatRupiah } from '@/lib/utils';
 import {
     getCartLineTotal,
     useCartStore,
@@ -55,12 +55,6 @@ interface PosPageProps {
     };
     receiptConfig: ReceiptConfig;
     qrisConfig: QrisConfig;
-}
-
-function csrfToken(): string {
-    return (
-        document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') ?? ''
-    );
 }
 
 export default function PosIndex({
@@ -286,12 +280,10 @@ export default function PosIndex({
 
         setQuickPaying(true);
         try {
-            const res = await fetch('/pos/checkout', {
+            const res = await csrfFetch('/pos/checkout', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    Accept: 'application/json',
-                    'X-CSRF-TOKEN': csrfToken(),
                 },
                 body: JSON.stringify({
                     client_uuid: clientUuid,

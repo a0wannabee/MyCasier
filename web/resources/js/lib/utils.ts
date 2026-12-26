@@ -31,3 +31,86 @@ export function formatQty(qty: number, unitCode: string): string {
 
     return `${formatted} ${unitCode}`;
 }
+
+export function getXsrfCookie(): string | null {
+    if (typeof document === 'undefined') {
+        return null;
+    }
+    const match = document.cookie
+        .split('; ')
+        .find((row) => row.startsWith('XSRF-TOKEN='));
+    if (!match) {
+        return null;
+    }
+    try {
+        return decodeURIComponent(match.slice('XSRF-TOKEN='.length));
+    } catch {
+        return null;
+    }
+}
+
+export function syncMetaCsrfToken(token: unknown): void {
+    if (typeof document === 'undefined' || typeof token !== 'string' || !token) {
+        return;
+    }
+    const meta = document.querySelector('meta[name="csrf-token"]');
+    if (meta) {
+        meta.setAttribute('content', token);
+    }
+}
+
+export function csrfHeaders(extra: Record<string, string> = {}): Record<string, string> {
+    const headers: Record<string, string> = {
+        Accept: 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+        ...extra,
+    };
+
+    const xsrfCookie = getXsrfCookie();
+    if (xsrfCookie) {
+        headers['X-XSRF-TOKEN'] = xsrfCookie;
+    } else if (typeof document !== 'undefined') {
+        const metaToken =
+            document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') ?? '';
+        if (metaToken) {
+            headers['X-CSRF-TOKEN'] = metaToken;
+        }
+    }
+
+    return headers;
+}
+
+export async function csrfFetch(url: string, init: RequestInit = {}): Promise<Response> {
+    const extraHeaders = (init.headers as Record<string, string> | undefined) ?? {};
+    const doFetch = () =>
+        fetch(url, {
+            credentials: 'same-origin',
+            ...init,
+            headers: csrfHeaders(extraHeaders),
+        });
+
+    const res = await doFetch();
+
+    // Auto-refresh CSRF cookie once if session token rotated or tab sat idle (HTTP 419)
+    if (res.status === 419) {
+        try {
+            const refreshRes = await fetch('/api/auth/csrf-cookie', {
+                method: 'GET',
+                credentials: 'same-origin',
+                headers: {
+                    Accept: 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                },
+            });
+            if (refreshRes.ok) {
+                const refreshJson = (await refreshRes.json()) as { csrf_token?: string };
+                syncMetaCsrfToken(refreshJson.csrf_token);
+            }
+            return await doFetch();
+        } catch {
+            return res;
+        }
+    }
+
+    return res;
+}
