@@ -202,12 +202,16 @@ class VoidTransactionAction
         BigDecimal $restoredUnitCost,
         BigDecimal $newStock,
     ): BigDecimal {
-        if (! $newStock->isPositive()) {
+        if (! $restoredUnitCost->isPositive()) {
             return $oldAvg;
         }
 
+        if (! $newStock->isPositive()) {
+            return $oldAvg->isPositive() ? $oldAvg : $restoredUnitCost;
+        }
+
         if ($oldStock->isNegative() || $oldStock->isZero()) {
-            return $restoredUnitCost->isPositive() ? $restoredUnitCost : $oldAvg;
+            return $restoredUnitCost;
         }
 
         $oldVal = $oldStock->multipliedBy($oldAvg);
