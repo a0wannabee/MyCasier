@@ -1,7 +1,7 @@
 # Status Proyek & Peta Jalan Implementasi — MyCasier
 
-> **Pembaruan Terakhir:** 2026-12-26 (Hari 6 / Milestone 4 Lengkap Selesai — Lanjut Hari 7 Keuangan, QRIS & Pengaturan)  
-> **Fase Aktif:** Milestone 4 & 5 Selesai -> Masuk **Hari 7 (Dashboard Keuangan, Rekonsiliasi QRIS, & Pengaturan Super Admin)**  
+> **Pembaruan Terakhir:** 2026-12-26 (Hari 7 / Core MVP Aplikasi Selesai 100% — Siap Deploy ke Laptop Ubuntu 4GB)  
+> **Fase Aktif:** Core MVP Aplikasi **SELESAI** -> Tahap berikutnya: Setup & Deploy ke Laptop Server Ubuntu (`deploy/` + Cloudflare Tunnel)  
 
 ---
 
@@ -11,10 +11,10 @@
 | :--- | :---: | :--- |
 | **Brainstorming & Audit Arsitektur (v1.2)** | Selesai | Seluruh 16 temuan audit (Kritis, Penting, Minor) & pemangkasan scope MVP telah diterapkan. |
 | **Dokumentasi Fondasi (9 File)** | Selesai | `prd.md`, `architecture.md`, `schema.md`, `design-system.md`, `hardware.md`, `rules.md`, `CLAUDE.md`, `AGENTS.md`, `status.md`. |
-| **Backend Core (`web/` - Laravel 12 + PG17)** | Hari 6 Selesai | Auth, RBAC, PIN Manajer, Katalog, Stok Masuk 3 jalur, Shift Laci, Checkout Idempoten, Buku Kasbon (`debt_payments`), Void Shift Aktif, & Retur Prorata Anti Double-Count. |
-| **Focused Sidecar (`rust-engine/` - Axum)** | Hari 4 Selesai | Axum `:8081`, `X-Internal-Token`, `/health`, Excel (`calamine`), & Vision AI Nota (`.webp` enhancer, Gemini/OpenAI, fuzzy matcher) + unit tests. |
-| **Frontend & Browser ESC/POS (React 19 TS)** | Hari 6 Selesai | Soft Bento v1.5, Terminal POS Responsif, Offline `escposEncoder.ts`, Buku Kasbon & WA Reminder, serta Modal Void & Retur Prorata. |
-| **Paket Deploy Caddy DNS-01 + Cloudflare Tunnel** | Menunggu MVP | Arsitektur HTTPS LAN offline sudah dikunci di `architecture.md` & `hardware.md`. |
+| **Backend Core (`web/` - Laravel 12 + PG17)** | Selesai (Day 1–7) | Auth, Dynamic RBAC, PIN Manajer, Katalog, Stok Masuk 3 jalur, Shift Laci Blind Count, Checkout Idempoten, Buku Kasbon, Void Shift Aktif, Retur Prorata, Dashboard Laba Bersih, Rekonsiliasi QRIS, & Settings + Backup 1-Klik. |
+| **Focused Sidecar (`rust-engine/` - Axum)** | Selesai | Axum `:8081`, `X-Internal-Token`, `/health`, Excel (`calamine`), & Vision AI Nota (`.webp` enhancer, Gemini/OpenAI, fuzzy matcher) + unit tests. |
+| **Frontend & Browser ESC/POS (React 19 TS)** | Selesai (Day 1–7) | Soft Bento v1.5 responsif 100% self-hosted fonts: Overview, POS, Kasbon, Stok Masuk 3 jalur, Produk, Keuangan & Rekonsiliasi QRIS, Pengguna, & Pengaturan Super Admin + `escposEncoder.ts` (WebUSB/BLE). |
+| **Paket Deploy Ubuntu + Cloudflare Tunnel** | Siap Dikerjakan | Menunggu koneksi ke laptop server Ubuntu 4GB user untuk setup native service & Cloudflare Tunnel. |
 
 ---
 
@@ -71,12 +71,12 @@
 - [x] Driver `thermalPrinter.ts` (WebUSB & WebBluetooth 1-klik offline-capable) + fallback Print Browser & kirim struk WhatsApp.
 
 #### Milestone 6: Keuangan Manajer, Rekonsiliasi QRIS, & Lean Settings Super Admin
-- [ ] Pencatatan Pengeluaran Operasional & Stok Rusak + Dashboard Laba Bersih Manajer (memisahkan periode retur `returned_at` & penanda item `unverified_zero`).
-- [ ] Modul **Rekonsiliasi Harian QRIS Statis vs Mutasi Rekening Merchant (`qris_reconciliations`)**.
-- [ ] Form Pengaturan Super Admin (Profil & warna aksen toko, form struk + preview monospace, matriks toggle RBAC, upload QRIS Statis, aturan saran pembulatan harga jual, API Key & model AI terenkripsi, backup 1-klik).
+- [x] Pencatatan Pengeluaran Operasional & Stok Rusak + Dashboard Laba Bersih Manajer (memisahkan periode retur `returned_at` & penanda item `unverified_zero`).
+- [x] Modul **Rekonsiliasi Harian QRIS Statis vs Mutasi Rekening Merchant (`qris_reconciliations`)**.
+- [x] Form Pengaturan Super Admin (Profil & warna aksen toko, form struk + preview monospace, matriks toggle RBAC, upload QRIS Statis, aturan saran pembulatan harga jual, API Key & model AI terenkripsi, backup 1-klik).
 
 #### Milestone 7: Pengujian Akuntansi Kritis & Paket Deploy Caddy + AdGuard Home + Cloudflare Tunnel
-- [ ] Automated test suite untuk presisi `NUMERIC(15,4)`, klik ganda `client_uuid`, prorata retur nota berdiskon, anti *double-count* retur rusak & rekalkulasi `avg_cost` retur bagus, konfirmasi harga kemasan saat konversi berubah, rumus laci shift, rekonsiliasi QRIS, dan uji `0` kebocoran `avg_cost` historis ke `staff`.
+- [x] Automated test suite untuk presisi `NUMERIC(15,4)`, klik ganda `client_uuid`, prorata retur nota berdiskon, anti *double-count* retur rusak & rekalkulasi `avg_cost` retur bagus, konfirmasi harga kemasan saat konversi berubah, rumus laci shift, rekonsiliasi QRIS, dan uji `0` kebocoran `avg_cost` historis ke `staff`.
 - [ ] Paket `deploy/` siap jalan: `setup-ubuntu-dns.sh` (nonaktifkan `DNSStubListener` port 53 Ubuntu), `Caddyfile` (TLS Let's Encrypt via Cloudflare DNS-01), container `AdGuard Home` LAN DNS (panduan SSID Kasir + Static DNS / opsi DHCP AdGuard + mematikan *Private/Secure DNS*), `cloudflared` service, dan `backup-offsite.sh` ke Cloudflare R2 / Google Drive.
 
 ---
