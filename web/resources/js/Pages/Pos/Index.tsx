@@ -1,5 +1,6 @@
 import { PosCartItem } from '@/Components/Pos/PosCartItem';
 import { PosCheckoutSheet } from '@/Components/Pos/PosCheckoutSheet';
+import { QrisFullscreenModal } from '@/Components/Pos/QrisFullscreenModal';
 import { ReceiptPreviewModal } from '@/Components/Pos/ReceiptPreviewModal';
 import { ReturnTransactionModal } from '@/Components/Pos/ReturnTransactionModal';
 import { ShiftModal } from '@/Components/Pos/ShiftModal';
@@ -30,8 +31,10 @@ import {
     Delete,
     History,
     Keyboard,
+    Lock,
     Pin,
     Printer,
+    QrCode,
     Receipt,
     Search,
     ShoppingBag,
@@ -77,6 +80,8 @@ export default function PosIndex({
     const [selectedCategory, setSelectedCategory] = useState<'all' | 'pinned' | number>('all');
 
     const [shiftModalOpen, setShiftModalOpen] = useState(false);
+    const [shiftInitialTab, setShiftInitialTab] = useState<'overview' | 'drawer' | 'close'>('overview');
+    const [qrisDisplayOpen, setQrisDisplayOpen] = useState(false);
     const [checkoutOpen, setCheckoutOpen] = useState(false);
     const [mobileCartOpen, setMobileCartOpen] = useState(false);
     const [recentModalOpen, setRecentModalOpen] = useState(false);
@@ -569,11 +574,11 @@ export default function PosIndex({
                         type="button"
                         disabled={items.length === 0 || quickPaying}
                         onClick={() => void handleQuickExactCash()}
-                        title="Bayar Tunai Uang Pas (F8)"
-                        className="flex h-12 items-center justify-center gap-1.5 rounded-full bg-nav-active px-4 text-xs font-bold text-nav-active-foreground transition-opacity hover:opacity-90 disabled:opacity-45"
+                        title="Bayar Tunai Uang Pas 1-Klik tanpa buka popup kembalian (F8)"
+                        className="flex h-12 items-center justify-center gap-1.5 rounded-full bg-nav-active px-3.5 text-xs font-bold text-nav-active-foreground transition-opacity hover:opacity-90 disabled:opacity-45"
                     >
                         <Zap className="h-3.5 w-3.5 text-amber-400" />
-                        <span>Pas (F8)</span>
+                        <span>Uang Pas (F8)</span>
                     </button>
                 </div>
             </div>
@@ -599,7 +604,10 @@ export default function PosIndex({
                     {/* Shift Status Pill */}
                     <button
                         type="button"
-                        onClick={() => setShiftModalOpen(true)}
+                        onClick={() => {
+                            setShiftInitialTab('overview');
+                            setShiftModalOpen(true);
+                        }}
                         className={cn(
                             'inline-flex h-10 items-center gap-2 rounded-full border px-3.5 text-xs font-semibold transition-all',
                             activeShift
@@ -619,6 +627,32 @@ export default function PosIndex({
                                 ? `Shift Aktif (${activeShift.completed_count} trx)`
                                 : 'Buka Shift Kasir'}
                         </span>
+                    </button>
+
+                    {/* Direct Tutup Kasir Button when Shift is Active */}
+                    {activeShift && (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setShiftInitialTab('close');
+                                setShiftModalOpen(true);
+                            }}
+                            className="inline-flex h-10 items-center gap-1.5 rounded-full border border-rose-500/35 bg-rose-500/10 px-3.5 text-xs font-bold text-rose-700 transition-colors hover:bg-rose-500/18 dark:text-rose-300"
+                        >
+                            <Lock className="h-3.5 w-3.5" />
+                            <span>Tutup Kasir</span>
+                        </button>
+                    )}
+
+                    {/* Standalone Fullscreen QRIS Display Button */}
+                    <button
+                        type="button"
+                        onClick={() => setQrisDisplayOpen(true)}
+                        title="Tampilkan kode QRIS Statis toko layar penuh"
+                        className="inline-flex h-10 items-center gap-1.5 rounded-full border border-border bg-card px-3.5 text-xs font-semibold text-foreground hover:bg-surface-subtle"
+                    >
+                        <QrCode className="h-3.5 w-3.5 text-primary" />
+                        <span>QRIS</span>
                     </button>
 
                     {/* Recent Receipts / Reprint Button */}
@@ -1030,6 +1064,7 @@ export default function PosIndex({
             <ShiftModal
                 open={shiftModalOpen}
                 activeShift={activeShift}
+                initialTab={shiftInitialTab}
                 onClose={() => setShiftModalOpen(false)}
                 onShiftOpened={(shift) => {
                     setActiveShift(shift);
@@ -1124,6 +1159,12 @@ export default function PosIndex({
                     }
                     showToast(`Retur ${returnNumber} berhasil diproses.`);
                 }}
+            />
+            <QrisFullscreenModal
+                open={qrisDisplayOpen}
+                qrisConfig={qrisConfig}
+                amount={grandTotal > 0 ? grandTotal : null}
+                onClose={() => setQrisDisplayOpen(false)}
             />
         </AppShell>
     );

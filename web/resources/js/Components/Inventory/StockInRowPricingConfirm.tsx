@@ -22,6 +22,7 @@ interface StockInRowPricingConfirmProps {
     item: StockInDraftItem;
     product: ProductItem;
     index: number;
+    previousBaseBuyCost?: number | null;
     onChange: (patch: Partial<StockInDraftItem>) => void;
     onRemove: () => void;
     errorMessage?: string;
@@ -38,6 +39,7 @@ export function StockInRowPricingConfirm({
     item,
     product,
     index,
+    previousBaseBuyCost = null,
     onChange,
     onRemove,
     errorMessage,
@@ -58,6 +60,15 @@ export function StockInRowPricingConfirm({
     const subtotal = Math.max(0, qty * buyPrice - discount);
     const baseQtyAdded = qty * conv;
     const netBaseBuyCost = baseQtyAdded > 0 ? subtotal / baseQtyAdded : 0;
+
+    const rawLastBaseBuy =
+        previousBaseBuyCost && previousBaseBuyCost > 0
+            ? previousBaseBuyCost
+            : product.last_buy_cost
+              ? Number(product.last_buy_cost)
+              : 0;
+    const prevUnitBuyPrice =
+        rawLastBaseBuy > 0 && conv > 0 ? Math.round(rawLastBaseBuy * conv) : 0;
 
     const prevBaseSellPrice = Number(baseUnit?.sell_price ?? 0);
     const confirmedSell = Number(item.confirmed_base_sell_price) || 0;
@@ -180,9 +191,20 @@ export function StockInRowPricingConfirm({
                 </div>
 
                 <div className="col-span-1 sm:col-span-3">
-                    <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
-                        Harga Beli / {selectedUnit?.unit_code ?? baseCode} (Rp)
-                    </label>
+                    <div className="mb-1 flex items-center justify-between gap-1">
+                        <label className="block text-[11px] font-medium text-muted-foreground">
+                            Harga Beli / {selectedUnit?.unit_code ?? baseCode} (Rp)
+                        </label>
+                        {prevUnitBuyPrice > 0 && item.unit_buy_price === '' && (
+                            <button
+                                type="button"
+                                onClick={() => onChange({ unit_buy_price: String(prevUnitBuyPrice) })}
+                                className="text-[10px] font-semibold text-primary hover:underline"
+                            >
+                                Pakai {formatRupiah(prevUnitBuyPrice)}
+                            </button>
+                        )}
+                    </div>
                     <input
                         type="number"
                         step="any"
@@ -190,7 +212,11 @@ export function StockInRowPricingConfirm({
                         required
                         value={item.unit_buy_price}
                         onChange={(e) => onChange({ unit_buy_price: e.target.value })}
-                        placeholder="58000"
+                        placeholder={
+                            prevUnitBuyPrice > 0
+                                ? ` Sebelumnya: ${prevUnitBuyPrice}`
+                                : 'Masukkan harga beli...'
+                        }
                         className="h-10 w-full rounded-xl border border-border bg-surface-subtle px-2.5 text-xs font-semibold tabular-nums outline-none focus:border-primary focus:bg-card"
                     />
                 </div>

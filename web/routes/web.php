@@ -37,6 +37,7 @@ Route::middleware('auth')->group(function (): void {
     // Catalog & Multi-Unit Management (Day 2)
     Route::middleware('permission:products.manage')->group(function (): void {
         Route::get('/products', [ProductController::class, 'index'])->name('products');
+        Route::get('/products/export-excel', [ProductController::class, 'exportExcel'])->name('products.export-excel');
         Route::post('/products', [ProductController::class, 'store'])->name('products.store');
         Route::put('/products/{product}', [ProductController::class, 'update'])->name('products.update');
         Route::post('/products/{product}/toggle-pin', [ProductController::class, 'togglePin'])->name('products.toggle-pin');
@@ -82,6 +83,7 @@ Route::middleware('auth')->group(function (): void {
         Route::get('/stock-in/excel-template', [StockInController::class, 'downloadExcelTemplate'])->name('stock-in.excel-template');
         Route::post('/stock-in/ai-extract', [StockInController::class, 'extractAiReceipt'])->name('stock-in.ai-extract');
         Route::post('/stock-in/quick-product', [StockInController::class, 'quickCreateProduct'])->name('stock-in.quick-product');
+        Route::post('/stock-in/quick-products-batch', [StockInController::class, 'quickCreateProductsBatch'])->name('stock-in.quick-products-batch');
         Route::get('/stock-in/receipt-image/{folder}/{filename}', [StockInController::class, 'showReceiptImage'])
             ->where('folder', 'receipts|receipts-webp')
             ->name('stock-in.receipt-image');

@@ -32,6 +32,36 @@ export function formatQty(qty: number, unitCode: string): string {
     return `${formatted} ${unitCode}`;
 }
 
+export function formatDateTimeWib(
+    isoString: string | null | undefined,
+    timezone = 'Asia/Jakarta',
+): string {
+    if (!isoString) {
+        return '-';
+    }
+    const date = new Date(isoString);
+    if (Number.isNaN(date.getTime())) {
+        return isoString;
+    }
+    const abbr =
+        timezone === 'Asia/Makassar' ? 'WITA' : timezone === 'Asia/Jayapura' ? 'WIT' : 'WIB';
+
+    const formatted = new Intl.DateTimeFormat('id-ID', {
+        timeZone: timezone,
+        day: '2-digit',
+        month: '2-digit',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+    })
+        .format(date)
+        .replace(/\./g, ':');
+
+    return `${formatted} ${abbr}`;
+}
+
 export function getXsrfCookie(): string | null {
     if (typeof document === 'undefined') {
         return null;

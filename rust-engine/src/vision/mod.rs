@@ -336,12 +336,7 @@ async fn call_gemini_vision(
     webp_bytes: &[u8],
     custom_prompt: Option<&str>,
 ) -> Result<RawAiExtraction, AppError> {
-    let model_slug = sanitize_model_slug(model, "gemini-3.8-flash")?;
-
-    let url = format!(
-        "https://generativelanguage.googleapis.com/v1beta/models/{model_slug}:generateContent"
-    );
-
+    let primary_slug = sanitize_model_slug(model, "gemini-3.5-flash-lite")?;
     let body = serde_json::json!({
         "contents": [{
             "parts": [
@@ -359,13 +354,28 @@ async fn call_gemini_vision(
         }
     });
 
-    let res = client
-        .post(url)
-        .header("x-goog-api-key", api_key)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| AppError::Internal(format!("Gagal menghubungi Gemini API: {e}")))?;
+    let mut target_slug = primary_slug.clone();
+    let res = loop {
+        let url = format!(
+            "https://generativelanguage.googleapis.com/v1beta/models/{target_slug}:generateContent"
+        );
+        let attempt = client
+            .post(url)
+            .header("x-goog-api-key", api_key)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| AppError::Internal(format!("Gagal menghubungi Gemini API: {e}")))?;
+
+        // Auto-fallback to gemini-3.5-flash-lite if a retired 2.x model returns 404 Not Found
+        if attempt.status() == reqwest::StatusCode::NOT_FOUND
+            && target_slug != "gemini-3.5-flash-lite"
+        {
+            target_slug = "gemini-3.5-flash-lite".to_string();
+            continue;
+        }
+        break attempt;
+    };
 
     if !res.status().is_success() {
         let status = res.status();

@@ -48,7 +48,25 @@ ssh achwan@192.168.1.200 "grep -E '^ADMIN_' /var/www/mycasier/web/.env"
 
   # Kembali ke mode server hemat RAM:
   sudo systemctl stop lightdm
+
+  # Permanen pakai desktop GUI setiap boot:
+  sudo systemctl set-default graphical.target && sudo systemctl start lightdm
   ```
+- **Jika laptop mati / mati lampu:** Cukup tekan tombol power ASUS 1x (tanpa perlu login). Dalam ~30–45 detik, Wi-Fi `AL HAKIM`, PostgreSQL 17, PHP 8.3-FPM, Caddy, Rust Sidecar, Tailscale + Funnel, UFW, dan auto-backup otomatis hidup kembali sendiri.
+
+### Pindah Lokasi / Ganti Wi-Fi
+Pengaturan IP statis `192.168.1.200` hanya terikat pada profil Wi-Fi `AL HAKIM`, sehingga aman saat pindah ke Wi-Fi lain.
+1. Di layar ASUS, tekan **`Ctrl + Alt + F2`** lalu login `achwan` + password.
+2. Sambungkan ke Wi-Fi baru (pilih salah satu):
+   ```bash
+   # Opsi 1 (paling mudah, menu interaktif pakai tombol panah):
+   sudo nmtui
+   # -> pilih "Activate a connection" -> pilih Wi-Fi baru -> masukkan password
+
+   # Opsi 2 (1 baris perintah):
+   sudo nmcli dev wifi connect "NAMA_WIFI_BARU" password "PASSWORD_WIFI"
+   ```
+3. Setelah tersambung (~10 detik), `https://mycasier.tail01e2f6.ts.net` langsung online kembali otomatis. Untuk SSH dari Wi-Fi baru, gunakan IP Tailscale (`ssh achwan@100.83.15.125`).
 
 ---
 

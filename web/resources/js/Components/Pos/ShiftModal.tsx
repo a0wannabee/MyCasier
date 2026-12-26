@@ -10,11 +10,12 @@ import {
     Wallet,
     X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 interface ShiftModalProps {
     open: boolean;
     activeShift: ActiveShiftSummary | null;
+    initialTab?: 'overview' | 'drawer' | 'close';
     onClose: () => void;
     onShiftOpened: (shift: ActiveShiftSummary) => void;
     onShiftUpdated: (shift: ActiveShiftSummary) => void;
@@ -26,12 +27,20 @@ const QUICK_OPENING_CASH = [100000, 200000, 300000, 500000];
 export function ShiftModal({
     open,
     activeShift,
+    initialTab = 'overview',
     onClose,
     onShiftOpened,
     onShiftUpdated,
     onShiftClosed,
 }: ShiftModalProps) {
-    const [tab, setTab] = useState<'overview' | 'drawer' | 'close'>('overview');
+    const [tab, setTab] = useState<'overview' | 'drawer' | 'close'>(initialTab);
+
+    useEffect(() => {
+        if (open) {
+            setTab(initialTab);
+            setError(null);
+        }
+    }, [open, initialTab]);
     const [openingCash, setOpeningCash] = useState('200000');
 
     // Drawer log form
@@ -436,6 +445,18 @@ export function ShiftModal({
                                         </div>
                                     )}
                                 </div>
+
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setError(null);
+                                        setTab('close');
+                                    }}
+                                    className="flex h-11 w-full items-center justify-center gap-2 rounded-full border border-rose-500/35 bg-rose-500/10 text-xs font-bold text-rose-700 transition-colors hover:bg-rose-500/18 dark:text-rose-300"
+                                >
+                                    <Lock className="h-3.5 w-3.5" />
+                                    <span>Lanjut Tutup Shift / Tutup Kasir →</span>
+                                </button>
                             </div>
                         )}
 
@@ -516,16 +537,36 @@ export function ShiftModal({
 
                                 <div>
                                     <label className="mb-1 block text-xs font-semibold text-foreground">
-                                        Total Uang Tunai Fisik di Laci (Rp)
+                                        Total Uang Tunai Fisik di Laci Saat Ini (Rp)
                                     </label>
                                     <input
                                         type="number"
                                         min={0}
-                                        placeholder="Masukkan total uang fisik..."
+                                        placeholder="Masukkan total uang fisik (isi 0 jika laci kosong)..."
                                         value={actualClosingCash}
                                         onChange={(e) => setActualClosingCash(e.target.value)}
                                         className="h-12 w-full rounded-2xl border border-border bg-surface-subtle px-4 font-mono text-lg font-bold tabular-nums text-foreground focus:border-primary focus:outline-none"
                                     />
+                                    <div className="mt-2 flex flex-wrap gap-1.5">
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                setActualClosingCash(
+                                                    String(Math.round(Number(activeShift.opening_cash) || 0)),
+                                                )
+                                            }
+                                            className="rounded-full border border-border bg-card px-3 py-1 font-mono text-[11px] font-semibold text-foreground hover:bg-surface-subtle"
+                                        >
+                                            Sesuai Modal Awal ({formatRupiah(Number(activeShift.opening_cash))})
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setActualClosingCash('0')}
+                                            className="rounded-full border border-border bg-card px-3 py-1 font-mono text-[11px] font-semibold text-muted-foreground hover:bg-surface-subtle hover:text-foreground"
+                                        >
+                                            Rp 0 (Laci Kosong)
+                                        </button>
+                                    </div>
                                 </div>
 
                                 <div>

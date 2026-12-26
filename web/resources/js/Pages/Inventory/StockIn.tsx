@@ -81,6 +81,8 @@ export default function StockInPage({
 
     // Excel Upload & Preview state
     const [excelLoading, setExcelLoading] = useState(false);
+    const [excelAutoCreating, setExcelAutoCreating] = useState(false);
+    const [manualCreating, setManualCreating] = useState(false);
     const [excelError, setExcelError] = useState<string | null>(null);
     const [excelPreview, setExcelPreview] = useState<ExcelPreviewResponse | null>(null);
     const [columnMapping, setColumnMapping] = useState({
@@ -98,6 +100,21 @@ export default function StockInPage({
         catalogProducts.forEach((p) => map.set(p.id, p));
         return map;
     }, [catalogProducts]);
+
+    const recentBaseBuyByProduct = useMemo(() => {
+        const map = new Map<number, number>();
+        for (const rec of recentReceipts) {
+            for (const it of rec.items) {
+                if (it.product_id && !map.has(it.product_id)) {
+                    const v = Number(it.net_base_buy_cost);
+                    if (v > 0) {
+                        map.set(it.product_id, v);
+                    }
+                }
+            }
+        }
+        return map;
+    }, [recentReceipts]);
 
     const filteredProducts = useMemo(() => {
         const q = productSearch.trim().toLowerCase();
@@ -142,6 +159,34 @@ export default function StockInPage({
 
         setDraftItems((prev) => [...prev, newItem]);
         setProductSearch('');
+    };
+
+    const handleQuickCreateFromManualSearch = async () => {
+        const cleanName = productSearch.trim();
+        if (!cleanName || manualCreating) {
+            return;
+        }
+        setManualCreating(true);
+        try {
+            const res = await csrfFetch('/stock-in/quick-products-batch', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    items: [{ name: cleanName, unit_code: 'pcs', conversion_factor: 1 }],
+                }),
+            });
+            const json = (await res.json()) as { products?: ProductItem[] };
+            const created = json.products?.[0];
+            if (res.ok && created) {
+                setCatalogProducts((prev) => {
+                    const exists = prev.some((p) => p.id === created.id);
+                    return exists ? prev : [created, ...prev];
+                });
+                addProductToDraft(created);
+            }
+        } finally {
+            setManualCreating(false);
+        }
     };
 
     const updateDraftItem = (localKey: string, patch: Partial<StockInDraftItem>) => {
@@ -275,42 +320,124 @@ export default function StockInPage({
         }
     };
 
-    const loadExcelMatchesToManualReview = () => {
-        if (!excelPreview) {
+    const loadExcelMatchesToManualReview = async () => {
+        if (!excelPreview || excelAutoCreating) {
             return;
         }
 
         const allCandidateRows = [...excelPreview.valid_rows, ...excelPreview.warning_rows];
-        const loaded: StockInDraftItem[] = [];
-
-        for (const row of allCandidateRows) {
-            if (!row.matched_product_id || !row.matched_product_unit_id) {
-                continue;
-            }
-            const product = productsById.get(row.matched_product_id);
-            const selectedUnit = product?.units.find(
-                (u) => u.id === row.matched_product_unit_id,
-            );
-
-            loaded.push({
-                localKey: `excel-${row.row_number}-${Date.now()}`,
-                product_id: row.matched_product_id,
-                product_unit_id: row.matched_product_unit_id,
-                qty_input: row.qty_input,
-                conversion_factor: row.matched_conversion_factor || '1',
-                save_conversion_as_default: false,
-                unit_buy_price: row.unit_buy_price,
-                line_discount: row.line_discount || '0',
-                confirmed_base_sell_price: row.current_base_sell_price || '0',
-                confirmed_packaging_sell_price: String(Number(selectedUnit?.sell_price ?? 0)),
-            });
+        if (allCandidateRows.length === 0) {
+            return;
         }
 
-        if (loaded.length > 0) {
-            setDraftItems(loaded);
-            setSourceType('excel');
-            setSourceFilePath(excelPreview.source_file_path);
-            setActiveTab('manual');
+        setExcelAutoCreating(true);
+        setExcelError(null);
+
+        try {
+            const updatedMap = new Map<number, ProductItem>(productsById);
+            const unmatchedRows = allCandidateRows.filter(
+                (r) => !r.matched_product_id && r.product_name.trim() !== '',
+            );
+
+            if (unmatchedRows.length > 0) {
+                const batchPayload = unmatchedRows.map((r) => ({
+                    name: r.product_name.trim(),
+                    sku: r.sku_or_barcode ?? null,
+                    unit_code: r.unit_code || 'pcs',
+                    conversion_factor:
+                        Number(r.matched_conversion_factor || r.conversion_factor || 1) || 1,
+                    unit_buy_price: Number(r.unit_buy_price || 0) || 0,
+                }));
+
+                const res = await csrfFetch('/stock-in/quick-products-batch', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ items: batchPayload }),
+                });
+
+                const json = (await res.json()) as {
+                    products?: ProductItem[];
+                    message?: string;
+                };
+
+                if (!res.ok || !json.products) {
+                    setExcelError(
+                        json.message ?? 'Gagal membuat produk baru otomatis dari file Excel.',
+                    );
+                    return;
+                }
+
+                const newProducts = json.products;
+                newProducts.forEach((p) => updatedMap.set(p.id, p));
+                setCatalogProducts((prev) => {
+                    const existingIds = new Set(prev.map((x) => x.id));
+                    const freshOnly = newProducts.filter((x) => !existingIds.has(x.id));
+                    return [...freshOnly, ...prev];
+                });
+            }
+
+            const allProductsList = Array.from(updatedMap.values());
+            const loaded: StockInDraftItem[] = [];
+
+            for (const row of allCandidateRows) {
+                let prod = row.matched_product_id
+                    ? updatedMap.get(row.matched_product_id)
+                    : undefined;
+                if (!prod) {
+                    const normName = row.product_name.trim().toLowerCase();
+                    const normSku = (row.sku_or_barcode ?? '').trim().toLowerCase();
+                    prod = allProductsList.find(
+                        (p) =>
+                            p.name.trim().toLowerCase() === normName ||
+                            (normSku !== '' && p.sku.toLowerCase() === normSku),
+                    );
+                }
+                if (!prod) {
+                    continue;
+                }
+
+                const targetUnitCode = (row.unit_code || 'pcs').toLowerCase();
+                const selectedUnit =
+                    (row.matched_product_unit_id
+                        ? prod.units.find((u) => u.id === row.matched_product_unit_id)
+                        : undefined) ??
+                    prod.units.find((u) => (u.unit_code ?? '').toLowerCase() === targetUnitCode) ??
+                    prod.units.find((u) => u.is_base) ??
+                    prod.units[0];
+
+                const baseUnit = prod.units.find((u) => u.is_base) ?? prod.units[0];
+                if (!selectedUnit || !baseUnit) {
+                    continue;
+                }
+
+                loaded.push({
+                    localKey: `excel-${row.row_number}-${Date.now()}-${Math.random()}`,
+                    product_id: prod.id,
+                    product_unit_id: selectedUnit.id ?? 0,
+                    qty_input: row.qty_input,
+                    conversion_factor: selectedUnit.is_base
+                        ? '1'
+                        : row.matched_conversion_factor ||
+                          String(Number(selectedUnit.conversion_factor || 1)),
+                    save_conversion_as_default: false,
+                    unit_buy_price: row.unit_buy_price,
+                    line_discount: row.line_discount || '0',
+                    confirmed_base_sell_price:
+                        Number(row.current_base_sell_price) > 0
+                            ? row.current_base_sell_price
+                            : String(Number(baseUnit.sell_price ?? 0)),
+                    confirmed_packaging_sell_price: String(Number(selectedUnit.sell_price ?? 0)),
+                });
+            }
+
+            if (loaded.length > 0) {
+                setDraftItems(loaded);
+                setSourceType('excel');
+                setSourceFilePath(excelPreview.source_file_path);
+                setActiveTab('manual');
+            }
+        } finally {
+            setExcelAutoCreating(false);
         }
     };
 
@@ -476,6 +603,27 @@ export default function StockInPage({
                         </div>
 
                         <div className="flex flex-wrap gap-2">
+                            {productSearch.trim().length >= 2 &&
+                                !catalogProducts.some(
+                                    (p) =>
+                                        p.name.trim().toLowerCase() ===
+                                        productSearch.trim().toLowerCase(),
+                                ) && (
+                                    <button
+                                        type="button"
+                                        disabled={manualCreating}
+                                        onClick={() => void handleQuickCreateFromManualSearch()}
+                                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-primary/50 bg-primary/10 px-3.5 text-xs font-semibold text-primary transition-colors hover:bg-primary/18 disabled:opacity-50"
+                                    >
+                                        <Plus className="h-3.5 w-3.5" />
+                                        <span>
+                                            {manualCreating
+                                                ? 'Menambahkan...'
+                                                : `Buat Produk Baru "${productSearch.trim()}" & Masukkan ke Nota`}
+                                        </span>
+                                    </button>
+                                )}
+
                             {filteredProducts.map((product) => (
                                 <button
                                     key={product.id}
@@ -529,6 +677,11 @@ export default function StockInPage({
                                         item={row}
                                         product={product}
                                         index={idx}
+                                        previousBaseBuyCost={
+                                            product.last_buy_cost
+                                                ? Number(product.last_buy_cost)
+                                                : (recentBaseBuyByProduct.get(product.id) ?? null)
+                                        }
                                         onChange={(patch) => updateDraftItem(row.localKey, patch)}
                                         onRemove={() => removeDraftItem(row.localKey)}
                                         errorMessage={rowErrKey ? serverErrors[rowErrKey] : undefined}
@@ -614,13 +767,22 @@ export default function StockInPage({
                                     kemasan & harga jual.
                                 </p>
                             </div>
-                            <a
-                                href="/stock-in/excel-template"
-                                className="inline-flex h-10 items-center justify-center gap-2 rounded-full border border-border bg-surface-subtle px-4 text-xs font-medium text-foreground transition-colors hover:bg-card"
-                            >
-                                <Download className="h-3.5 w-3.5" />
-                                <span>Download Template CSV</span>
-                            </a>
+                            <div className="flex flex-wrap items-center gap-2">
+                                <a
+                                    href="/stock-in/excel-template"
+                                    className="inline-flex h-10 items-center justify-center gap-2 rounded-full border border-primary/40 bg-primary/10 px-4 text-xs font-semibold text-primary transition-colors hover:bg-primary/15"
+                                >
+                                    <Download className="h-3.5 w-3.5" />
+                                    <span>Download Template Excel (.xlsx)</span>
+                                </a>
+                                <a
+                                    href="/products/export-excel"
+                                    className="inline-flex h-10 items-center justify-center gap-2 rounded-full border border-border bg-surface-subtle px-4 text-xs font-medium text-foreground transition-colors hover:bg-card"
+                                >
+                                    <FileSpreadsheet className="h-3.5 w-3.5" />
+                                    <span>Export Produk Saat Ini (.xlsx)</span>
+                                </a>
+                            </div>
                         </div>
 
                         {/* Column Mapper */}
@@ -702,10 +864,15 @@ export default function StockInPage({
 
                                 <button
                                     type="button"
-                                    onClick={loadExcelMatchesToManualReview}
-                                    className="inline-flex h-10 items-center justify-center gap-2 rounded-full bg-nav-active px-5 text-xs font-medium text-nav-active-foreground hover:opacity-90"
+                                    disabled={excelAutoCreating}
+                                    onClick={() => void loadExcelMatchesToManualReview()}
+                                    className="inline-flex h-10 items-center justify-center gap-2 rounded-full bg-nav-active px-5 text-xs font-medium text-nav-active-foreground hover:opacity-90 disabled:opacity-50"
                                 >
-                                    <span>Muat ke Layar Konfirmasi Harga</span>
+                                    <span>
+                                        {excelAutoCreating
+                                            ? 'Membuat Produk Baru Otomatis...'
+                                            : 'Buat Produk Baru Otomatis & Muat Konfirmasi Harga'}
+                                    </span>
                                     <ArrowRight className="h-3.5 w-3.5" />
                                 </button>
                             </div>
@@ -747,7 +914,7 @@ export default function StockInPage({
                                                     ) : (
                                                         <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 font-medium text-amber-800 dark:text-amber-300">
                                                             <AlertTriangle className="h-3 w-3" />
-                                                            Belum cocok di katalog
+                                                            Baru — Otomatis dibuatkan produk
                                                         </span>
                                                     )}
                                                 </td>

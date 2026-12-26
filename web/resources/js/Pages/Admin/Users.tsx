@@ -68,6 +68,9 @@ export default function UsersPage({ users, roles }: UsersPageProps) {
         }
     };
 
+    const selectedRole = roles.find((r) => r.id === form.data.role_id);
+    const isManagerOrAbove = selectedRole?.slug !== 'staff';
+
     return (
         <AppShell>
             <Head title="Manajemen Pengguna" />
@@ -91,6 +94,15 @@ export default function UsersPage({ users, roles }: UsersPageProps) {
                     <Plus className="h-4 w-4" />
                     <span>Tambah Pengguna</span>
                 </button>
+            </div>
+
+            {/* Role & PIN Quick Explanation Strip */}
+            <div className="mb-5 rounded-2xl border border-border bg-card p-4 text-xs text-muted-foreground">
+                <p className="font-semibold text-foreground">Fungsi PIN Otorisasi 6-Digit:</p>
+                <p className="mt-0.5 leading-relaxed">
+                    <strong>Pegawai / Kasir</strong> login hanya menggunakan Username &amp; Kata Sandi (tidak butuh PIN).{' '}
+                    <strong>PIN 6-Digit</strong> khusus dimiliki <strong>Manajer &amp; Super Admin</strong> untuk menyetujui aksi sensitif langsung di layar kasir (Void Struk, Retur Barang, &amp; Kasbon Lewat Plafon) tanpa perlu logout akun kasir.
+                </p>
             </div>
 
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -137,19 +149,26 @@ export default function UsersPage({ users, roles }: UsersPageProps) {
                                     <span>{user.is_active ? 'Aktif' : 'Nonaktif'}</span>
                                 </span>
 
-                                <span
-                                    className={cn(
-                                        'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium',
-                                        user.has_pin
-                                            ? 'border-blue-500/25 bg-blue-500/10 text-blue-700 dark:text-blue-300'
-                                            : 'border-border bg-surface-subtle text-muted-foreground',
-                                    )}
-                                >
-                                    <KeyRound className="h-3 w-3" />
-                                    <span>
-                                        {user.has_pin ? 'PIN 6-Digit Aktif' : 'Tanpa PIN'}
+                                {user.role_slug === 'staff' ? (
+                                    <span className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-subtle px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+                                        <ShieldCheck className="h-3 w-3" />
+                                        <span>Otorisasi via PIN Manajer</span>
                                     </span>
-                                </span>
+                                ) : (
+                                    <span
+                                        className={cn(
+                                            'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium',
+                                            user.has_pin
+                                                ? 'border-blue-500/25 bg-blue-500/10 text-blue-700 dark:text-blue-300'
+                                                : 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-300',
+                                        )}
+                                    >
+                                        <KeyRound className="h-3 w-3" />
+                                        <span>
+                                            {user.has_pin ? 'PIN Otorisasi 6-Digit Aktif' : 'PIN Belum Diisi'}
+                                        </span>
+                                    </span>
+                                )}
                             </div>
                         </div>
 
@@ -230,9 +249,14 @@ export default function UsersPage({ users, roles }: UsersPageProps) {
                                     </label>
                                     <select
                                         value={form.data.role_id}
-                                        onChange={(e) =>
-                                            form.setData('role_id', Number(e.target.value))
-                                        }
+                                        onChange={(e) => {
+                                            const nextId = Number(e.target.value);
+                                            const nextSlug = roles.find((r) => r.id === nextId)?.slug;
+                                            form.setData('role_id', nextId);
+                                            if (nextSlug === 'staff') {
+                                                form.setData('pin', '');
+                                            }
+                                        }}
                                         className="h-11 w-full rounded-[14px] border border-border bg-surface-subtle px-3 text-sm outline-none focus:border-primary"
                                     >
                                         {roles.map((r) => (
@@ -244,7 +268,25 @@ export default function UsersPage({ users, roles }: UsersPageProps) {
                                 </div>
                             </div>
 
-                            <div className="grid grid-cols-2 gap-3">
+                            <div>
+                                <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                                    Email (Opsional)
+                                </label>
+                                <input
+                                    type="email"
+                                    value={form.data.email}
+                                    onChange={(e) => form.setData('email', e.target.value)}
+                                    placeholder="Contoh: kasir@tokokamu.id (boleh dikosongkan)"
+                                    className="h-11 w-full rounded-[14px] border border-border bg-surface-subtle px-3.5 text-sm outline-none focus:border-primary focus:bg-card"
+                                />
+                                {form.errors.email && (
+                                    <p className="mt-1 text-xs text-rose-600">
+                                        {form.errors.email}
+                                    </p>
+                                )}
+                            </div>
+
+                            <div className={cn('grid gap-3', isManagerOrAbove ? 'grid-cols-2' : 'grid-cols-1')}>
                                 <div>
                                     <label className="mb-1 block text-xs font-medium text-muted-foreground">
                                         Kata Sandi {editingUser && '(kosongkan jika tetap)'}
@@ -257,33 +299,50 @@ export default function UsersPage({ users, roles }: UsersPageProps) {
                                         placeholder="Min. 8 karakter"
                                         className="h-11 w-full rounded-[14px] border border-border bg-surface-subtle px-3.5 text-sm outline-none focus:border-primary focus:bg-card"
                                     />
-                                </div>
-
-                                <div>
-                                    <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                                        PIN 6-Digit (Manajer+)
-                                    </label>
-                                    <input
-                                        type="password"
-                                        inputMode="numeric"
-                                        maxLength={6}
-                                        value={form.data.pin}
-                                        onChange={(e) =>
-                                            form.setData(
-                                                'pin',
-                                                e.target.value.replace(/\D/g, '').slice(0, 6),
-                                            )
-                                        }
-                                        placeholder="6 digit angka"
-                                        className="h-11 w-full rounded-[14px] border border-border bg-surface-subtle px-3.5 font-mono text-sm outline-none focus:border-primary focus:bg-card"
-                                    />
-                                    {form.errors.pin && (
+                                    {form.errors.password && (
                                         <p className="mt-1 text-xs text-rose-600">
-                                            {form.errors.pin}
+                                            {form.errors.password}
                                         </p>
                                     )}
                                 </div>
+
+                                {isManagerOrAbove && (
+                                    <div>
+                                        <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                                            PIN Otorisasi 6-Digit
+                                        </label>
+                                        <input
+                                            type="password"
+                                            inputMode="numeric"
+                                            maxLength={6}
+                                            value={form.data.pin}
+                                            onChange={(e) =>
+                                                form.setData(
+                                                    'pin',
+                                                    e.target.value.replace(/\D/g, '').slice(0, 6),
+                                                )
+                                            }
+                                            placeholder={
+                                                editingUser?.has_pin
+                                                    ? 'Kosongkan jika tetap'
+                                                    : '6 digit angka'
+                                            }
+                                            className="h-11 w-full rounded-[14px] border border-border bg-surface-subtle px-3.5 font-mono text-sm outline-none focus:border-primary focus:bg-card"
+                                        />
+                                        {form.errors.pin && (
+                                            <p className="mt-1 text-xs text-rose-600">
+                                                {form.errors.pin}
+                                            </p>
+                                        )}
+                                    </div>
+                                )}
                             </div>
+
+                            <p className="rounded-xl bg-surface-subtle px-3 py-2 text-[11px] text-muted-foreground">
+                                {isManagerOrAbove
+                                    ? 'PIN 6-digit dipakai Manajer/Super Admin untuk menyetujui Void, Retur, & Override Plafon Kasbon di layar kasir.'
+                                    : 'Role Pegawai/Kasir tidak memerlukan PIN (cukup login dengan Username & Kata Sandi).'}
+                            </p>
 
                             {editingUser && (
                                 <label className="flex cursor-pointer items-center gap-2 pt-1 text-xs font-medium text-foreground">
