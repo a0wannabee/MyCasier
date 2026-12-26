@@ -14,6 +14,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class DayFourAiReceiptTest extends TestCase
@@ -32,6 +33,7 @@ class DayFourAiReceiptTest extends TestCase
 
     public function test_ai_extract_demo_mode_extracts_items_and_streams_secure_image(): void
     {
+        Storage::fake('local');
         $this->seed();
         $staff = User::query()->where('username', 'kasir')->firstOrFail();
 
@@ -53,6 +55,7 @@ class DayFourAiReceiptTest extends TestCase
 
     public function test_ai_extract_forwards_decrypted_key_and_catalog_to_rust_sidecar(): void
     {
+        Storage::fake('local');
         $this->seed();
         $manager = User::query()->where('username', 'manajer')->firstOrFail();
 
@@ -141,6 +144,7 @@ class DayFourAiReceiptTest extends TestCase
 
     public function test_committing_ai_receipt_learns_alias_and_subsequent_extraction_hits_exact_alias(): void
     {
+        Storage::fake('local');
         $this->seed();
         $staff = User::query()->where('username', 'kasir')->firstOrFail();
         $supplier = Supplier::query()->firstOrFail();

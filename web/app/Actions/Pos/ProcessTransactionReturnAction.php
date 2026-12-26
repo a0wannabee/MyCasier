@@ -35,8 +35,8 @@ class ProcessTransactionReturnAction
      * - Exact prorated header discount & tax separation (tax_refunded) capped at transaction grand_total
      * - Anti double-count COGS & damaged_writeoff accounting:
      *   ALL returned items reverse COGS in total_cogs_reversed;
-     *   good_restock restores stock + recalculates avg_cost;
-     *   damaged_writeoff records 1x damage_out in stock_movements (counted once in Damage Loss!).
+     *   good_restock restores stock + recalculates avg_cost (preserving avg_cost when snapshot cost == 0);
+     *   damaged_writeoff records balanced return_damaged_in (+qty) + damage_out (-qty) in stock_movements.
      *
      * @param  array<string, mixed>  $payload
      * @return array{return: TransactionReturn, idempotent_replay: bool}
@@ -243,14 +243,36 @@ class ProcessTransactionReturnAction
                     ];
                 }
 
-                // Cap total refund strictly at transaction's remaining refundable amount (handles rounding delta)
+                // Cap total refund strictly at transaction's remaining refundable amount (handles rounding delta).
+                // Distribute any excess backwards across lines with a strict 0.00 floor so no line ever goes negative.
                 if ($totalRefund->isGreaterThan($maxRemainingRefund)) {
-                    $excess = $totalRefund->minus($maxRemainingRefund);
-                    $lastIdx = count($preparedLines) - 1;
-                    $preparedLines[$lastIdx]['refund_line_total'] = $preparedLines[$lastIdx]['refund_line_total']
-                        ->minus($excess)
-                        ->toScale(2, RoundingMode::HALF_UP);
-                    $totalRefund = $maxRemainingRefund;
+                    $remainingExcess = $totalRefund->minus($maxRemainingRefund)->toScale(2, RoundingMode::HALF_UP);
+
+                    for ($i = count($preparedLines) - 1; $i >= 0 && $remainingExcess->isPositive(); $i--) {
+                        $lineRef = $preparedLines[$i]['refund_line_total'];
+                        if (! $lineRef->isPositive()) {
+                            continue;
+                        }
+
+                        $deduct = $remainingExcess->isLessThan($lineRef) ? $remainingExcess : $lineRef;
+                        $newLineRef = $lineRef->minus($deduct)->toScale(2, RoundingMode::HALF_UP);
+                        $preparedLines[$i]['refund_line_total'] = $newLineRef;
+
+                        if ($preparedLines[$i]['tax_refunded_line']->isGreaterThan($newLineRef)) {
+                            $preparedLines[$i]['tax_refunded_line'] = $newLineRef;
+                        }
+
+                        $remainingExcess = $remainingExcess->minus($deduct)->toScale(2, RoundingMode::HALF_UP);
+                    }
+
+                    $recomputedRefund = BigDecimal::zero()->toScale(2);
+                    $recomputedTax = BigDecimal::zero()->toScale(2);
+                    foreach ($preparedLines as $pl) {
+                        $recomputedRefund = $recomputedRefund->plus($pl['refund_line_total'])->toScale(2, RoundingMode::HALF_UP);
+                        $recomputedTax = $recomputedTax->plus($pl['tax_refunded_line'])->toScale(2, RoundingMode::HALF_UP);
+                    }
+                    $totalRefund = $recomputedRefund;
+                    $totalTaxRefunded = $recomputedTax;
                 }
 
                 if ($totalTaxRefunded->isGreaterThan($totalRefund)) {
@@ -496,9 +518,28 @@ class ProcessTransactionReturnAction
                             'created_at' => now(),
                         ]);
                     } else {
-                        // damaged_writeoff: DO NOT add back to sellable stock_qty.
-                        // Record 1x damage_out movement so Finance Dashboard §5.5 counts loss EXACTLY ONCE
-                        // (since total_cogs_reversed already removed it from Net Sales COGS!).
+                        // damaged_writeoff: record balanced 2-step ledger per schema.md & rules.md:
+                        // 1) return_damaged_in (+qty: oldStock -> tempStock)
+                        // 2) damage_out (-qty: tempStock -> oldStock)
+                        // Every row satisfies balance_before + qty_change == balance_after, sellable stock_qty
+                        // stays at oldStock, and Finance Dashboard §5.5 counts damage_out loss EXACTLY ONCE.
+                        $tempStock = $oldStock->plus($line['base_qty_returned'])->toScale(4, RoundingMode::HALF_UP);
+
+                        StockMovement::query()->create([
+                            'store_id' => $storeId,
+                            'product_id' => $product->id,
+                            'movement_type' => 'return_damaged_in',
+                            'reference_type' => 'transaction_return',
+                            'reference_id' => $returnRecord->id,
+                            'qty_change' => (string) $line['base_qty_returned'],
+                            'balance_before' => (string) $oldStock,
+                            'balance_after' => (string) $tempStock,
+                            'unit_cost' => (string) $line['orig_unit_cost'],
+                            'notes' => "Terima fisik retur barang rusak {$returnNumber} ({$lockedTx->invoice_number})",
+                            'created_by' => $actor->id,
+                            'created_at' => now(),
+                        ]);
+
                         StockMovement::query()->create([
                             'store_id' => $storeId,
                             'product_id' => $product->id,
@@ -506,7 +547,7 @@ class ProcessTransactionReturnAction
                             'reference_type' => 'transaction_return',
                             'reference_id' => $returnRecord->id,
                             'qty_change' => (string) $line['base_qty_returned']->negated()->toScale(4, RoundingMode::HALF_UP),
-                            'balance_before' => (string) $oldStock,
+                            'balance_before' => (string) $tempStock,
                             'balance_after' => (string) $oldStock,
                             'unit_cost' => (string) $line['orig_unit_cost'],
                             'notes' => "Write-off retur barang rusak {$returnNumber} ({$lockedTx->invoice_number})",
@@ -566,12 +607,16 @@ class ProcessTransactionReturnAction
         BigDecimal $restoredUnitCost,
         BigDecimal $newStock,
     ): BigDecimal {
-        if (! $newStock->isPositive()) {
+        if (! $restoredUnitCost->isPositive()) {
             return $oldAvg;
         }
 
+        if (! $newStock->isPositive()) {
+            return $oldAvg->isPositive() ? $oldAvg : $restoredUnitCost;
+        }
+
         if ($oldStock->isNegative() || $oldStock->isZero()) {
-            return $restoredUnitCost->isPositive() ? $restoredUnitCost : $oldAvg;
+            return $restoredUnitCost;
         }
 
         return $oldStock

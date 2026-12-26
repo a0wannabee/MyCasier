@@ -20,6 +20,7 @@
     <php>
         <env name="APP_ENV" value="testing" force="true"/>
         <env name="APP_DEBUG" value="true" force="true"/>
+        <env name="APP_URL" value="http://localhost" force="true"/>
         <env name="APP_MAINTENANCE_DRIVER" value="file" force="true"/>
         <env name="BCRYPT_ROUNDS" value="4" force="true"/>
         <env name="CACHE_STORE" value="array" force="true"/>
@@ -33,5 +34,7 @@
         <env name="QUEUE_CONNECTION" value="sync" force="true"/>
         <env name="RUST_INTERNAL_TOKEN" value="phpunit-test-rust-internal-token-32chars" force="true"/>
         <env name="SESSION_DRIVER" value="array" force="true"/>
+        <env name="SESSION_SECURE_COOKIE" value="false" force="true"/>
+        <env name="SESSION_ENCRYPT" value="false" force="true"/>
     </php>
 </phpunit>

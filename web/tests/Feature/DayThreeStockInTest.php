@@ -11,6 +11,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
 
@@ -245,6 +246,7 @@ class DayThreeStockInTest extends TestCase
 
     public function test_excel_preview_uses_rust_sidecar_when_online(): void
     {
+        Storage::fake('local');
         $this->seed();
         $manager = User::query()->where('username', 'manajer')->firstOrFail();
 
@@ -283,6 +285,7 @@ class DayThreeStockInTest extends TestCase
 
     public function test_excel_preview_falls_back_to_local_csv_when_rust_offline(): void
     {
+        Storage::fake('local');
         $this->seed();
         $manager = User::query()->where('username', 'manajer')->firstOrFail();
 

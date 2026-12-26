@@ -896,8 +896,16 @@ export default function StockInPage({
                                                 {m.unit_code}
                                             </p>
                                         </div>
-                                        <span className="shrink-0 font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
-                                            +{formatQty(Number(m.qty_change), m.unit_code ?? '')}
+                                        <span
+                                            className={cn(
+                                                'shrink-0 font-semibold tabular-nums',
+                                                Number(m.qty_change) < 0
+                                                    ? 'text-rose-600 dark:text-rose-400'
+                                                    : 'text-emerald-600 dark:text-emerald-400',
+                                            )}
+                                        >
+                                            {Number(m.qty_change) > 0 ? '+' : ''}
+                                            {formatQty(Number(m.qty_change), m.unit_code ?? '')}
                                         </span>
                                     </div>
                                 ))}

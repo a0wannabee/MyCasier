@@ -15,6 +15,7 @@ use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException;
@@ -172,6 +173,7 @@ class DayNineAuditRoundTwoTest extends TestCase
 
     public function test_excel_matching_avoids_ambiguous_substring_and_unreadable_ai_qty_becomes_zero_needs_review(): void
     {
+        Storage::fake('local');
         $manajer = User::query()->where('username', 'manajer')->firstOrFail();
         $kg = Unit::query()->where('code', 'kg')->firstOrFail();
 
