@@ -5,7 +5,7 @@ import {
 } from '@/Components/Inventory/StockInRowPricingConfirm';
 import { BentoCard } from '@/Components/ui/BentoCard';
 import { AppShell } from '@/Layouts/AppShell';
-import { cn, formatCost, formatQty, formatRupiah } from '@/lib/utils';
+import { cn, csrfFetch, formatCost, formatQty, formatRupiah } from '@/lib/utils';
 import type {
     AiConfigSummary,
     ExcelPreviewResponse,
@@ -248,20 +248,12 @@ export default function StockInPage({
         setExcelError(null);
 
         try {
-            const csrfToken =
-                document
-                    .querySelector('meta[name="csrf-token"]')
-                    ?.getAttribute('content') ?? '';
             const formData = new FormData();
             formData.append('file', file);
             formData.append('column_mapping', JSON.stringify(columnMapping));
 
-            const response = await fetch('/stock-in/excel-preview', {
+            const response = await csrfFetch('/stock-in/excel-preview', {
                 method: 'POST',
-                headers: {
-                    Accept: 'application/json',
-                    'X-CSRF-TOKEN': csrfToken,
-                },
                 body: formData,
             });
 

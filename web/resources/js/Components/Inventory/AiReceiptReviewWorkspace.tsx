@@ -1,6 +1,6 @@
 import type { StockInDraftItem } from '@/Components/Inventory/StockInRowPricingConfirm';
 import { BentoCard } from '@/Components/ui/BentoCard';
-import { cn, formatRupiah } from '@/lib/utils';
+import { cn, csrfFetch, formatRupiah } from '@/lib/utils';
 import type {
     AiConfigSummary,
     AiExtractedItem,
@@ -91,10 +91,6 @@ export function AiReceiptReviewWorkspace({
         setError(null);
 
         try {
-            const csrfToken =
-                document
-                    .querySelector('meta[name="csrf-token"]')
-                    ?.getAttribute('content') ?? '';
             const formData = new FormData();
             formData.append('photo', file);
             if (supplierId) {
@@ -102,12 +98,8 @@ export function AiReceiptReviewWorkspace({
             }
             formData.append('demo_mode', demoMode ? '1' : '0');
 
-            const res = await fetch('/stock-in/ai-extract', {
+            const res = await csrfFetch('/stock-in/ai-extract', {
                 method: 'POST',
-                headers: {
-                    Accept: 'application/json',
-                    'X-CSRF-TOKEN': csrfToken,
-                },
                 body: formData,
             });
 
@@ -191,16 +183,10 @@ export function AiReceiptReviewWorkspace({
         setQuickError(null);
 
         try {
-            const csrfToken =
-                document
-                    .querySelector('meta[name="csrf-token"]')
-                    ?.getAttribute('content') ?? '';
-            const res = await fetch('/stock-in/quick-product', {
+            const res = await csrfFetch('/stock-in/quick-product', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    Accept: 'application/json',
-                    'X-CSRF-TOKEN': csrfToken,
                 },
                 body: JSON.stringify({
                     name: quickName,

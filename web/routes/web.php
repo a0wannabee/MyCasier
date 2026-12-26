@@ -15,6 +15,11 @@ use App\Http\Controllers\Pos\PosController;
 use App\Http\Controllers\Pos\TransactionActionController;
 use Illuminate\Support\Facades\Route;
 
+// Lightweight CSRF refresh endpoint (updates XSRF-TOKEN cookie & returns current session token)
+Route::get('/api/auth/csrf-cookie', fn () => response()->json([
+    'csrf_token' => csrf_token(),
+]))->name('auth.csrf-cookie');
+
 // Guest routes
 Route::middleware('guest')->group(function (): void {
     Route::get('/login', [AuthController::class, 'showLogin'])->name('login');

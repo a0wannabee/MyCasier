@@ -15,6 +15,7 @@ use Carbon\CarbonImmutable;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
+use Inertia\Testing\AssertableInertia;
 use Tests\TestCase;
 
 class DayTenMinorAccountingFixesTest extends TestCase
@@ -385,5 +386,36 @@ class DayTenMinorAccountingFixesTest extends TestCase
         $this->assertSame('4000.00', $report['pnl']['gross_profit']);
         $this->assertSame('8000.00', $report['pnl']['stock_damage_loss']); // counted 1x!
         $this->assertSame('-4000.00', $report['pnl']['net_profit']);
+    }
+
+    public function test_inertia_shares_rotated_csrf_token_after_login_and_csrf_cookie_endpoint_returns_fresh_token(): void
+    {
+        // 1. Visit /login as guest and capture pre-login guest session token
+        $this->get('/login')->assertOk();
+        $guestToken = session()->token();
+        $this->assertNotEmpty($guestToken);
+
+        // 2. Submit login -> session regenerates & CSRF token rotates
+        $this->post('/login', [
+            'username' => 'kasir',
+            'password' => 'password123',
+        ])->assertRedirect('/pos');
+
+        $postLoginToken = session()->token();
+        $this->assertNotEmpty($postLoginToken);
+        $this->assertNotSame($guestToken, $postLoginToken);
+
+        // 3. Inertia SPA visit to /pos MUST share the new rotated csrf_token in props
+        $this->get('/pos')
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('Pos/Index')
+                ->where('csrf_token', $postLoginToken)
+            );
+
+        // 4. Lightweight /api/auth/csrf-cookie returns the exact live session token for 419 self-healing
+        $this->getJson('/api/auth/csrf-cookie')
+            ->assertOk()
+            ->assertJsonPath('csrf_token', $postLoginToken);
     }
 }

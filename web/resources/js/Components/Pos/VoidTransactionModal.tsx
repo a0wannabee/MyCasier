@@ -1,5 +1,5 @@
 import { ManagerPinModal } from '@/Components/ManagerPinModal';
-import { formatRupiah } from '@/lib/utils';
+import { csrfFetch, formatRupiah } from '@/lib/utils';
 import type { TransactionReceipt } from '@/types';
 import { AlertTriangle, ShieldCheck, X } from 'lucide-react';
 import { useState } from 'react';
@@ -12,12 +12,6 @@ interface VoidTransactionModalProps {
         transaction: TransactionReceipt;
         updatedStocks: Record<number, string>;
     }) => void;
-}
-
-function csrfToken(): string {
-    return (
-        document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') ?? ''
-    );
 }
 
 export function VoidTransactionModal({
@@ -39,12 +33,10 @@ export function VoidTransactionModal({
         setSubmitting(true);
         setError(null);
         try {
-            const res = await fetch(`/pos/transactions/${transaction.id}/void`, {
+            const res = await csrfFetch(`/pos/transactions/${transaction.id}/void`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    Accept: 'application/json',
-                    'X-CSRF-TOKEN': csrfToken(),
                 },
                 body: JSON.stringify({
                     manager_pin: pin,

@@ -1,5 +1,5 @@
 import { ManagerPinModal } from '@/Components/ManagerPinModal';
-import { cn, formatRupiah } from '@/lib/utils';
+import { cn, csrfFetch, formatRupiah } from '@/lib/utils';
 import type { TransactionReceipt } from '@/types';
 import { RotateCcw, ShieldCheck, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
@@ -35,12 +35,6 @@ function generateUuid(): string {
         const r = (Math.random() * 16) | 0;
         return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
     });
-}
-
-function csrfToken(): string {
-    return (
-        document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') ?? ''
-    );
 }
 
 export function ReturnTransactionModal({
@@ -134,12 +128,10 @@ export function ReturnTransactionModal({
         setError(null);
 
         try {
-            const res = await fetch(`/pos/transactions/${transaction.id}/returns`, {
+            const res = await csrfFetch(`/pos/transactions/${transaction.id}/returns`, {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
-                    Accept: 'application/json',
-                    'X-CSRF-TOKEN': csrfToken(),
                 },
                 body: JSON.stringify({
                     client_uuid: clientUuid,
