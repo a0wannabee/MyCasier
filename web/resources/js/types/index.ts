@@ -312,6 +312,7 @@ export interface TransactionReceiptItem {
     product_name: string;
     unit_code: string;
     qty: string;
+    qty_returned?: string;
     unit_sell_price: string;
     is_member_price: boolean;
     discount_amount: string;
@@ -323,6 +324,11 @@ export interface TransactionReceipt {
     client_uuid: string;
     invoice_number: string;
     status: string;
+    shift_status?: string | null;
+    can_void?: boolean;
+    total_refunded?: string;
+    void_reason?: string | null;
+    voided_at?: string | null;
     transacted_at: string | null;
     cashier_name: string;
     customer: {

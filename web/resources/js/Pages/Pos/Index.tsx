@@ -1,7 +1,9 @@
 import { PosCartItem } from '@/Components/Pos/PosCartItem';
 import { PosCheckoutSheet } from '@/Components/Pos/PosCheckoutSheet';
 import { ReceiptPreviewModal } from '@/Components/Pos/ReceiptPreviewModal';
+import { ReturnTransactionModal } from '@/Components/Pos/ReturnTransactionModal';
 import { ShiftModal } from '@/Components/Pos/ShiftModal';
+import { VoidTransactionModal } from '@/Components/Pos/VoidTransactionModal';
 import { AppShell } from '@/Layouts/AppShell';
 import {
     subscribePrinter,
@@ -83,6 +85,8 @@ export default function PosIndex({
 
     const [activeReceipt, setActiveReceipt] = useState<TransactionReceipt | null>(null);
     const [receiptReplay, setReceiptReplay] = useState(false);
+    const [voidTarget, setVoidTarget] = useState<TransactionReceipt | null>(null);
+    const [returnTarget, setReturnTarget] = useState<TransactionReceipt | null>(null);
     const [toastMsg, setToastMsg] = useState<string | null>(null);
     const [quickPaying, setQuickPaying] = useState(false);
 
@@ -936,35 +940,83 @@ export default function PosIndex({
 
                         {recentTransactions.length === 0 ? (
                             <p className="py-8 text-center text-xs text-muted-foreground">
-                                Belum ada transaksi pada shift ini.
+                                Belum ada transaksi pada toko ini.
                             </p>
                         ) : (
-                            <div className="space-y-2">
+                            <div className="space-y-2.5">
                                 {recentTransactions.map((tx) => (
-                                    <button
+                                    <div
                                         key={tx.id}
-                                        type="button"
-                                        onClick={() => {
-                                            setRecentModalOpen(false);
-                                            setActiveReceipt(tx);
-                                            setReceiptReplay(false);
-                                        }}
-                                        className="flex w-full items-center justify-between rounded-2xl border border-border bg-surface-subtle p-3 text-left transition-colors hover:border-primary/40 hover:bg-card"
+                                        className="rounded-2xl border border-border bg-surface-subtle p-3"
                                     >
-                                        <div>
-                                            <p className="font-mono text-xs font-bold text-foreground">
-                                                {tx.invoice_number}
-                                            </p>
-                                            <p className="mt-0.5 text-[11px] text-muted-foreground">
-                                                {tx.items.length} item •{' '}
-                                                {tx.payment_method.toUpperCase()}
-                                                {tx.customer ? ` • ${tx.customer.name}` : ''}
-                                            </p>
+                                        <div className="flex items-start justify-between gap-2">
+                                            <div>
+                                                <div className="flex items-center gap-2">
+                                                    <p className="font-mono text-xs font-bold text-foreground">
+                                                        {tx.invoice_number}
+                                                    </p>
+                                                    {tx.status === 'voided' && (
+                                                        <span className="rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300">
+                                                            VOID
+                                                        </span>
+                                                    )}
+                                                    {Number(tx.total_refunded ?? 0) > 0 && (
+                                                        <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                                                            Retur {formatRupiah(Number(tx.total_refunded))}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                <p className="mt-0.5 text-[11px] text-muted-foreground">
+                                                    {tx.items.length} item •{' '}
+                                                    {tx.payment_method.toUpperCase()}
+                                                    {tx.customer ? ` • ${tx.customer.name}` : ''}
+                                                </p>
+                                            </div>
+                                            <span className="font-mono text-sm font-bold tabular-nums text-foreground">
+                                                {formatRupiah(Number(tx.grand_total))}
+                                            </span>
                                         </div>
-                                        <span className="font-mono text-sm font-bold tabular-nums text-foreground">
-                                            {formatRupiah(Number(tx.grand_total))}
-                                        </span>
-                                    </button>
+
+                                        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setRecentModalOpen(false);
+                                                    setActiveReceipt(tx);
+                                                    setReceiptReplay(false);
+                                                }}
+                                                className="rounded-full border border-border bg-card px-3 py-1 text-[11px] font-semibold text-foreground hover:bg-surface-subtle"
+                                            >
+                                                Cetak Struk
+                                            </button>
+
+                                            {tx.status === 'completed' && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setRecentModalOpen(false);
+                                                        setReturnTarget(tx);
+                                                    }}
+                                                    className="rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-500/20 dark:text-amber-300"
+                                                >
+                                                    Retur Sebagian
+                                                </button>
+                                            )}
+
+                                            {tx.can_void && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        setRecentModalOpen(false);
+                                                        setVoidTarget(tx);
+                                                    }}
+                                                    className="rounded-full border border-rose-500/30 bg-rose-500/10 px-3 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-500/20 dark:text-rose-300"
+                                                >
+                                                    Void (Shift Aktif)
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
                                 ))}
                             </div>
                         )}
@@ -1023,6 +1075,51 @@ export default function PosIndex({
                 onClose={() => {
                     setActiveReceipt(null);
                     setReceiptReplay(false);
+                }}
+            />
+
+            {/* VOID TRANSACTION MODAL (OPEN SHIFT ONLY + MANAGER PIN) */}
+            <VoidTransactionModal
+                open={voidTarget !== null}
+                transaction={voidTarget}
+                onClose={() => setVoidTarget(null)}
+                onVoided={({ transaction: updatedTx, updatedStocks }) => {
+                    setRecentTransactions((prev) =>
+                        prev.map((t) => (t.id === updatedTx.id ? updatedTx : t)),
+                    );
+                    if (Object.keys(updatedStocks).length > 0) {
+                        setProducts((prev) =>
+                            prev.map((p) =>
+                                updatedStocks[p.id] !== undefined
+                                    ? { ...p, stock_qty: updatedStocks[p.id] }
+                                    : p,
+                            ),
+                        );
+                    }
+                    showToast(`Nota ${updatedTx.invoice_number} berhasil di-Void.`);
+                }}
+            />
+
+            {/* PARTIAL / FULL PRORATED RETURN MODAL */}
+            <ReturnTransactionModal
+                open={returnTarget !== null}
+                transaction={returnTarget}
+                hasOpenShift={activeShift !== null}
+                onClose={() => setReturnTarget(null)}
+                onReturned={({ transaction: updatedTx, updatedStocks, returnNumber }) => {
+                    setRecentTransactions((prev) =>
+                        prev.map((t) => (t.id === updatedTx.id ? updatedTx : t)),
+                    );
+                    if (Object.keys(updatedStocks).length > 0) {
+                        setProducts((prev) =>
+                            prev.map((p) =>
+                                updatedStocks[p.id] !== undefined
+                                    ? { ...p, stock_qty: updatedStocks[p.id] }
+                                    : p,
+                            ),
+                        );
+                    }
+                    showToast(`Retur ${returnNumber} berhasil diproses.`);
                 }}
             />
         </AppShell>

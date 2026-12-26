@@ -18,11 +18,24 @@ class TransactionReceiptResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
+        $shiftStatus = $this->relationLoaded('shift') ? $this->shift?->status : null;
+        $returnsLoaded = $this->relationLoaded('returns') ? $this->returns : collect();
+        $totalRefunded = $returnsLoaded->reduce(
+            fn (float $carry, $ret): float => $carry + (float) $ret->total_refund_amount,
+            0.0,
+        );
+        $hasReturns = $returnsLoaded->isNotEmpty();
+
         return [
             'id' => $this->id,
             'client_uuid' => $this->client_uuid,
             'invoice_number' => $this->invoice_number,
             'status' => $this->status,
+            'shift_status' => $shiftStatus,
+            'can_void' => $this->status === 'completed' && $shiftStatus === 'open' && ! $hasReturns,
+            'total_refunded' => number_format($totalRefunded, 2, '.', ''),
+            'void_reason' => $this->void_reason,
+            'voided_at' => $this->voided_at?->toIso8601String(),
             'transacted_at' => $this->transacted_at?->toIso8601String(),
             'cashier_name' => $this->whenLoaded('cashier', fn () => $this->cashier?->name ?? 'Kasir'),
             'customer' => $this->whenLoaded('customer', fn () => $this->customer ? [
@@ -52,6 +65,7 @@ class TransactionReceiptResource extends JsonResource
                     'product_name' => $item->product_name_snapshot,
                     'unit_code' => $item->unit_code_snapshot,
                     'qty' => (string) $item->qty,
+                    'qty_returned' => (string) $item->qty_returned,
                     'unit_sell_price' => (string) $item->unit_sell_price,
                     'is_member_price' => $item->is_member_price,
                     'discount_amount' => (string) $item->discount_amount,

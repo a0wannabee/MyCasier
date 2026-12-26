@@ -1,7 +1,7 @@
 # Status Proyek & Peta Jalan Implementasi — MyCasier
 
-> **Pembaruan Terakhir:** 2026-12-26 (Hari 5 / Milestone 4a & 5 Selesai — Lanjut Hari 6 Kasbon, Void, & Retur Prorata)  
-> **Fase Aktif:** Milestone 5 Selesai -> Masuk **Hari 6 (Buku Kasbon, Void Shift Aktif, & Retur Sebagian Prorata)**  
+> **Pembaruan Terakhir:** 2026-12-26 (Hari 6 / Milestone 4 Lengkap Selesai — Lanjut Hari 7 Keuangan, QRIS & Pengaturan)  
+> **Fase Aktif:** Milestone 4 & 5 Selesai -> Masuk **Hari 7 (Dashboard Keuangan, Rekonsiliasi QRIS, & Pengaturan Super Admin)**  
 
 ---
 
@@ -11,9 +11,9 @@
 | :--- | :---: | :--- |
 | **Brainstorming & Audit Arsitektur (v1.2)** | Selesai | Seluruh 16 temuan audit (Kritis, Penting, Minor) & pemangkasan scope MVP telah diterapkan. |
 | **Dokumentasi Fondasi (9 File)** | Selesai | `prd.md`, `architecture.md`, `schema.md`, `design-system.md`, `hardware.md`, `rules.md`, `CLAUDE.md`, `AGENTS.md`, `status.md`. |
-| **Backend Core (`web/` - Laravel 12 + PG17)** | Hari 5 Selesai | Auth, RBAC, PIN Manajer, Katalog Multi-Satuan, Stok Masuk 3 jalur, Shift Kasir Blind Count, & Checkout Idempoten (`client_uuid`, Zero-Cost Guard, Over-Limit PIN); 27 tests lulus. |
+| **Backend Core (`web/` - Laravel 12 + PG17)** | Hari 6 Selesai | Auth, RBAC, PIN Manajer, Katalog, Stok Masuk 3 jalur, Shift Laci, Checkout Idempoten, Buku Kasbon (`debt_payments`), Void Shift Aktif, & Retur Prorata Anti Double-Count. |
 | **Focused Sidecar (`rust-engine/` - Axum)** | Hari 4 Selesai | Axum `:8081`, `X-Internal-Token`, `/health`, Excel (`calamine`), & Vision AI Nota (`.webp` enhancer, Gemini/OpenAI, fuzzy matcher) + unit tests. |
-| **Frontend & Browser ESC/POS (React 19 TS)** | Hari 5 Selesai | Soft Bento v1.5, Terminal POS Responsif (Desktop/Tablet/Mobile, Unit Pill Switcher, `Rp -> Kg`, Zustand `clientUuid`), & Offline `escposEncoder.ts` + WebUSB/WebBluetooth. |
+| **Frontend & Browser ESC/POS (React 19 TS)** | Hari 6 Selesai | Soft Bento v1.5, Terminal POS Responsif, Offline `escposEncoder.ts`, Buku Kasbon & WA Reminder, serta Modal Void & Retur Prorata. |
 | **Paket Deploy Caddy DNS-01 + Cloudflare Tunnel** | Menunggu MVP | Arsitektur HTTPS LAN offline sudah dikunci di `architecture.md` & `hardware.md`. |
 
 ---
@@ -64,7 +64,7 @@
 - [x] Modul Buka Shift, Kas Masuk/Keluar Laci, & Tutup Shift menggunakan rumus SQL eksak Seksi 5.6 `schema.md`.
 - [x] Layar POS Responsif (Zustand dengan `client_uuid` idempoten, *Pinned Products*, *Unit Pill Switcher*, kalkulator `Rp -> Kg`, *Keyboard Shortcuts* Desktop, *Numpad* Tablet, *Bottom-Sheet* Mobile).
 - [x] Checkout Idempoten + *Zero-Cost Guard* (`verified` / `fallback_last_buy` / blokir atau `unverified_zero`) untuk metode Cash, QRIS Statis, Split, & Kasbon.
-- [ ] Buku Kasbon Pelanggan, cicilan idempoten (`debt_payments`), pembatasan *Void* selama shift asal `'open'` (aman lewat tengah malam + rekalkulasi `avg_cost`), serta modul **Retur Sebagian & Penuh Prorata (`transaction_returns`)** dengan PIN Manajer (`cashier_shift_id` nullable bila `refund_cash = 0`, anti *double-count* barang rusak).
+- [x] Buku Kasbon Pelanggan, cicilan idempoten (`debt_payments`), pembatasan *Void* selama shift asal `'open'` (aman lewat tengah malam + rekalkulasi `avg_cost`), serta modul **Retur Sebagian & Penuh Prorata (`transaction_returns`)** dengan PIN Manajer (`cashier_shift_id` nullable bila `refund_cash = 0`, anti *double-count* barang rusak).
 
 #### Milestone 5: Browser-Native ESC/POS (`escposEncoder.ts` + WebUSB / WebBluetooth)
 - [x] Implementasi `escposEncoder.ts` di browser untuk kertas 58mm (32 kol) & 80mm (48 kol), auto-cutter, dan sinyal buka laci RJ11 (`ESC p`) + unit test perataan teks struk.

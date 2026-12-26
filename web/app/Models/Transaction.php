@@ -91,4 +91,9 @@ class Transaction extends Model
     {
         return $this->belongsTo(User::class, 'void_approved_by');
     }
+
+    public function returns(): HasMany
+    {
+        return $this->hasMany(TransactionReturn::class)->orderByDesc('returned_at');
+    }
 }
