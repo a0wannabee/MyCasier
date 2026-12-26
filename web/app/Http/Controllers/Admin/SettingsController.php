@@ -77,6 +77,7 @@ class SettingsController extends Controller
             'inventoryRules' => [
                 'block_zero_cost_sale' => (bool) ($inventoryRules['block_zero_cost_sale'] ?? true),
                 'sell_price_rounding_step' => (int) ($inventoryRules['sell_price_rounding_step'] ?? 500),
+                'default_customer_credit_limit' => (float) ($inventoryRules['default_customer_credit_limit'] ?? 0),
             ],
             'qris' => [
                 'merchant_name' => $qris['merchant_name'] ?? $store->name,
@@ -168,6 +169,7 @@ class SettingsController extends Controller
         $validated = $request->validate([
             'block_zero_cost_sale' => ['boolean'],
             'sell_price_rounding_step' => ['required', 'integer', 'in:100,500,1000'],
+            'default_customer_credit_limit' => ['nullable', 'numeric', 'min:0'],
         ]);
 
         /** @var User $user */
@@ -179,12 +181,13 @@ class SettingsController extends Controller
                 'payload' => [
                     'block_zero_cost_sale' => (bool) ($validated['block_zero_cost_sale'] ?? true),
                     'sell_price_rounding_step' => (int) $validated['sell_price_rounding_step'],
+                    'default_customer_credit_limit' => (float) ($validated['default_customer_credit_limit'] ?? 0),
                 ],
                 'updated_by' => $user->id,
             ]
         );
 
-        return back()->with('success', 'Aturan HPP & pembulatan harga jual disimpan.');
+        return back()->with('success', 'Aturan HPP, plafon awal pelanggan, & pembulatan harga jual disimpan.');
     }
 
     public function updateQris(Request $request): RedirectResponse
@@ -313,33 +316,65 @@ class SettingsController extends Controller
         $user = $request->user();
         $storeId = $user->store_id;
 
+        $stockReceipts = DB::table('stock_receipts')->where('store_id', $storeId)->get();
+        $transactions = DB::table('transactions')->where('store_id', $storeId)->get();
+        $transactionReturns = DB::table('transaction_returns')->where('store_id', $storeId)->get();
+
+        $stockReceiptIds = $stockReceipts->pluck('id')->all();
+        $transactionIds = $transactions->pluck('id')->all();
+        $returnIds = $transactionReturns->pluck('id')->all();
+
+        // Complete 27-domain-table restorable snapshot
+        $tables = [
+            'stores' => DB::table('stores')->where('id', $storeId)->get()->all(),
+            'roles' => DB::table('roles')->get()->all(),
+            'permissions' => DB::table('permissions')->get()->all(),
+            'role_permissions' => DB::table('role_permissions')->get()->all(),
+            'users' => DB::table('users')->where('store_id', $storeId)->get()->all(),
+            'store_settings' => DB::table('store_settings')->where('store_id', $storeId)->get()->all(),
+            'categories' => DB::table('categories')->where('store_id', $storeId)->get()->all(),
+            'units' => DB::table('units')->where('store_id', $storeId)->get()->all(),
+            'products' => DB::table('products')->where('store_id', $storeId)->get()->all(),
+            'product_units' => DB::table('product_units')->where('store_id', $storeId)->get()->all(),
+            'suppliers' => DB::table('suppliers')->where('store_id', $storeId)->get()->all(),
+            'product_aliases' => DB::table('product_aliases')->where('store_id', $storeId)->get()->all(),
+            'stock_receipts' => $stockReceipts->all(),
+            'stock_receipt_items' => count($stockReceiptIds) > 0
+                ? DB::table('stock_receipt_items')->whereIn('stock_receipt_id', $stockReceiptIds)->get()->all()
+                : [],
+            'stock_movements' => DB::table('stock_movements')->where('store_id', $storeId)->get()->all(),
+            'customers' => DB::table('customers')->where('store_id', $storeId)->get()->all(),
+            'cashier_shifts' => DB::table('cashier_shifts')->where('store_id', $storeId)->get()->all(),
+            'cash_drawer_logs' => DB::table('cash_drawer_logs')->where('store_id', $storeId)->get()->all(),
+            'transactions' => $transactions->all(),
+            'transaction_items' => count($transactionIds) > 0
+                ? DB::table('transaction_items')->whereIn('transaction_id', $transactionIds)->get()->all()
+                : [],
+            'transaction_returns' => $transactionReturns->all(),
+            'transaction_return_items' => count($returnIds) > 0
+                ? DB::table('transaction_return_items')->whereIn('transaction_return_id', $returnIds)->get()->all()
+                : [],
+            'customer_debts' => DB::table('customer_debts')->where('store_id', $storeId)->get()->all(),
+            'debt_payments' => DB::table('debt_payments')->where('store_id', $storeId)->get()->all(),
+            'qris_reconciliations' => DB::table('qris_reconciliations')->where('store_id', $storeId)->get()->all(),
+            'financial_entries' => DB::table('financial_entries')->where('store_id', $storeId)->get()->all(),
+            'audit_logs' => DB::table('audit_logs')->where('store_id', $storeId)->get()->all(),
+        ];
+
         $snapshot = [
+            'schema_version' => '1.4.1',
             'exported_at' => now()->toIso8601String(),
             'app' => 'MyCasier',
             'store' => $user->store->toArray(),
-            'tables' => [
-                'categories' => DB::table('categories')->where('store_id', $storeId)->get()->all(),
-                'units' => DB::table('units')->where('store_id', $storeId)->get()->all(),
-                'suppliers' => DB::table('suppliers')->where('store_id', $storeId)->get()->all(),
-                'products' => DB::table('products')->where('store_id', $storeId)->get()->all(),
-                'product_units' => DB::table('product_units')->where('store_id', $storeId)->get()->all(),
-                'product_aliases' => DB::table('product_aliases')->where('store_id', $storeId)->get()->all(),
-                'customers' => DB::table('customers')->where('store_id', $storeId)->get()->all(),
-                'cashier_shifts' => DB::table('cashier_shifts')->where('store_id', $storeId)->get()->all(),
-                'transactions' => DB::table('transactions')->where('store_id', $storeId)->get()->all(),
-                'transaction_returns' => DB::table('transaction_returns')->where('store_id', $storeId)->get()->all(),
-                'customer_debts' => DB::table('customer_debts')->where('store_id', $storeId)->get()->all(),
-                'debt_payments' => DB::table('debt_payments')->where('store_id', $storeId)->get()->all(),
-                'qris_reconciliations' => DB::table('qris_reconciliations')->where('store_id', $storeId)->get()->all(),
-                'financial_entries' => DB::table('financial_entries')->where('store_id', $storeId)->get()->all(),
-            ],
+            'manifest' => array_map(fn (array $rows): int => count($rows), $tables),
+            'tables' => $tables,
         ];
 
         AuditLog::record(
             storeId: $storeId,
             eventType: 'admin.backup_downloaded',
             actorId: $user->id,
-            newValues: ['tables_count' => count($snapshot['tables'])],
+            newValues: ['tables_count' => count($tables)],
             ipAddress: $request->ip(),
         );
 

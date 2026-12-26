@@ -2,6 +2,7 @@ use std::fs;
 use std::io::Cursor;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::extract::State;
 use axum::Json;
@@ -101,9 +102,10 @@ pub async fn process_receipt_ocr_handler(
             .await
             .map_err(|e| AppError::Internal(format!("Gagal memproses gambar nota: {e}")))??;
 
-    // 2. Call Vision LLM provider (Gemini default / OpenAI compatible)
+    // 2. Call Vision LLM provider using shared timeout-protected HTTP client
     let raw_extraction = match payload.provider.to_ascii_lowercase().as_str() {
         "gemini" => call_gemini_vision(
+            &state.http_client,
             &payload.model,
             &payload.api_key,
             &webp_bytes,
@@ -111,6 +113,7 @@ pub async fn process_receipt_ocr_handler(
         )
         .await?,
         "openai" => call_openai_vision(
+            &state.http_client,
             &payload.model,
             &payload.api_key,
             &webp_bytes,
@@ -127,18 +130,24 @@ pub async fn process_receipt_ocr_handler(
     // 3. Run Exact Alias + Fuzzy Matcher on every extracted line item
     let mut matched_items = Vec::with_capacity(raw_extraction.items.len());
     for raw_item in raw_extraction.items {
-        let qty = json_val_to_decimal(&raw_item.qty).unwrap_or(Decimal::ONE);
-        let buy_price = json_val_to_decimal(&raw_item.unit_buy_price).unwrap_or(Decimal::ZERO);
+        let qty = json_val_to_decimal(&raw_item.qty)
+            .filter(|d| *d > Decimal::ZERO)
+            .unwrap_or(Decimal::ONE);
+        let buy_price = json_val_to_decimal(&raw_item.unit_buy_price)
+            .filter(|d| *d >= Decimal::ZERO)
+            .unwrap_or(Decimal::ZERO);
         let discount = raw_item
             .line_discount
             .as_ref()
             .and_then(json_val_to_decimal)
+            .filter(|d| *d >= Decimal::ZERO)
             .unwrap_or(Decimal::ZERO);
         let subtotal = raw_item
             .subtotal
             .as_ref()
             .and_then(json_val_to_decimal)
-            .unwrap_or_else(|| (qty * buy_price) - discount);
+            .filter(|d| *d >= Decimal::ZERO)
+            .unwrap_or_else(|| ((qty * buy_price) - discount).max(Decimal::ZERO));
 
         let outcome = match_receipt_item(
             &raw_item.raw_item_text,
@@ -194,6 +203,10 @@ fn resolve_safe_path(base_dir: &Path, relative_path: &str) -> Result<PathBuf, Ap
         }
     }
 
+    let canonical_base = fs::canonicalize(base_dir).map_err(|_| {
+        AppError::Internal("Direktori storage dasar tidak ditemukan atau tidak dapat diakses".into())
+    })?;
+
     let full = base_dir.join(rel);
     if !full.exists() {
         return Err(AppError::BadRequest(format!(
@@ -201,7 +214,17 @@ fn resolve_safe_path(base_dir: &Path, relative_path: &str) -> Result<PathBuf, Ap
         )));
     }
 
-    Ok(full)
+    let canonical_full = fs::canonicalize(&full).map_err(|_| {
+        AppError::BadRequest(format!("File gambar nota tidak dapat diakses: {relative_path}"))
+    })?;
+
+    if !canonical_full.starts_with(&canonical_base) {
+        return Err(AppError::BadRequest(
+            "Akses file di luar direktori storage ditolak".into(),
+        ));
+    }
+
+    Ok(canonical_full)
 }
 
 fn preprocess_and_archive_webp(
@@ -230,7 +253,11 @@ fn preprocess_and_archive_webp(
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("receipt");
-    let rel_archive = format!("receipts-webp/{stem}.webp");
+    let epoch_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let rel_archive = format!("receipts-webp/{stem}-{epoch_ms}.webp");
     let abs_archive = storage_base.join(&rel_archive);
 
     if let Some(parent) = abs_archive.parent() {
@@ -256,17 +283,31 @@ Aturan: angka Rupiah kembalikan sebagai angka polos tanpa titik ribuan (contoh 1
     }
 }
 
+fn sanitize_model_slug(model: &str, default_slug: &str) -> Result<String, AppError> {
+    let trimmed = model.trim();
+    if trimmed.is_empty() {
+        return Ok(default_slug.to_string());
+    }
+    if trimmed.len() > 80
+        || !trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
+        return Err(AppError::BadRequest(
+            "Nama model Vision AI mengandung karakter tidak valid".into(),
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
 async fn call_gemini_vision(
+    client: &reqwest::Client,
     model: &str,
     api_key: &str,
     webp_bytes: &[u8],
     custom_prompt: Option<&str>,
 ) -> Result<RawAiExtraction, AppError> {
-    let model_slug = if model.trim().is_empty() {
-        "gemini-3.8-flash"
-    } else {
-        model.trim()
-    };
+    let model_slug = sanitize_model_slug(model, "gemini-3.8-flash")?;
 
     let url = format!(
         "https://generativelanguage.googleapis.com/v1beta/models/{model_slug}:generateContent"
@@ -289,7 +330,6 @@ async fn call_gemini_vision(
         }
     });
 
-    let client = reqwest::Client::new();
     let res = client
         .post(url)
         .header("x-goog-api-key", api_key)
@@ -319,16 +359,13 @@ async fn call_gemini_vision(
 }
 
 async fn call_openai_vision(
+    client: &reqwest::Client,
     model: &str,
     api_key: &str,
     webp_bytes: &[u8],
     custom_prompt: Option<&str>,
 ) -> Result<RawAiExtraction, AppError> {
-    let model_slug = if model.trim().is_empty() {
-        "gpt-4o-mini"
-    } else {
-        model.trim()
-    };
+    let model_slug = sanitize_model_slug(model, "gpt-4o-mini")?;
 
     let data_uri = format!("data:image/webp;base64,{}", BASE64.encode(webp_bytes));
     let body = serde_json::json!({
@@ -343,7 +380,6 @@ async fn call_openai_vision(
         }]
     });
 
-    let client = reqwest::Client::new();
     let res = client
         .post("https://api.openai.com/v1/chat/completions")
         .bearer_auth(api_key)

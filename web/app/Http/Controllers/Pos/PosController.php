@@ -64,7 +64,7 @@ class PosController extends Controller
         $shiftPayload = $activeShift !== null ? $this->serializeActiveShift($activeShift) : null;
 
         $recentTransactions = Transaction::query()
-            ->with(['items', 'cashier', 'customer', 'shift', 'returns'])
+            ->with(['items', 'cashier', 'customer', 'shift', 'returns', 'debt'])
             ->orderByDesc('transacted_at')
             ->limit(25)
             ->get();
@@ -284,6 +284,10 @@ class PosController extends Controller
 
     public function quickCreateCustomer(Request $request): JsonResponse
     {
+        /** @var User $user */
+        $user = $request->user();
+        $canManageLimit = $user->hasPermission('pos.override_debt_limit');
+
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:150'],
             'phone' => ['nullable', 'string', 'max:30'],
@@ -292,8 +296,17 @@ class PosController extends Controller
             'credit_limit' => ['nullable', 'numeric', 'min:0'],
         ]);
 
-        /** @var User $user */
-        $user = $request->user();
+        $inventoryRules = StoreSetting::query()
+            ->where('store_id', $user->store_id)
+            ->where('namespace', 'inventory_rules')
+            ->value('payload') ?? [];
+
+        $defaultLimit = number_format((float) ($inventoryRules['default_customer_credit_limit'] ?? 0), 2, '.', '');
+        $creditLimit = $canManageLimit && isset($validated['credit_limit'])
+            ? number_format((float) $validated['credit_limit'], 2, '.', '')
+            : $defaultLimit;
+        $isMember = $canManageLimit && (bool) ($validated['is_member'] ?? false);
+
         $count = Customer::query()->where('store_id', $user->store_id)->count();
         $code = sprintf('CUST-%03d', $count + 1);
         while (Customer::query()->where('store_id', $user->store_id)->where('code', $code)->exists()) {
@@ -307,10 +320,10 @@ class PosController extends Controller
             'name' => trim($validated['name']),
             'phone' => $validated['phone'] ?? null,
             'address' => $validated['address'] ?? null,
-            'is_member' => (bool) ($validated['is_member'] ?? false),
-            'member_tier' => ! empty($validated['is_member']) ? 'Member' : null,
+            'is_member' => $isMember,
+            'member_tier' => $isMember ? 'Member' : null,
             'allow_debt' => true,
-            'credit_limit' => $validated['credit_limit'] ?? '500000.00',
+            'credit_limit' => $creditLimit,
             'current_debt_balance' => '0.00',
         ]);
 

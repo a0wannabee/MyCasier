@@ -52,6 +52,8 @@ interface KasbonPageProps {
         over_limit_count: number;
         customers_count: number;
         has_open_shift: boolean;
+        can_manage_limit: boolean;
+        default_customer_credit_limit: string;
     };
     customers: CustomerItem[];
     debts: CustomerDebtItem[];
@@ -495,13 +497,15 @@ export default function KasbonIndex({
                                             </p>
                                         </div>
 
-                                        <button
-                                            type="button"
-                                            onClick={() => openEditCustomer(c)}
-                                            className="rounded-full border border-border bg-card px-3 py-1 text-[11px] font-semibold text-foreground hover:bg-surface-subtle"
-                                        >
-                                            Edit
-                                        </button>
+                                        {summary.can_manage_limit && (
+                                            <button
+                                                type="button"
+                                                onClick={() => openEditCustomer(c)}
+                                                className="rounded-full border border-border bg-card px-3 py-1 text-[11px] font-semibold text-foreground hover:bg-surface-subtle"
+                                            >
+                                                Edit
+                                            </button>
+                                        )}
                                     </div>
 
                                     <div className="mt-3 flex items-baseline justify-between text-xs">
@@ -712,7 +716,7 @@ export default function KasbonIndex({
                         </div>
 
                         <div className="grid grid-cols-2 gap-2.5">
-                            <div>
+                            <div className={!summary.can_manage_limit ? 'col-span-2' : ''}>
                                 <label className="mb-1 block text-xs font-semibold">No. WhatsApp</label>
                                 <input
                                     type="text"
@@ -721,18 +725,26 @@ export default function KasbonIndex({
                                     className="h-10 w-full rounded-xl border border-border bg-surface-subtle px-3 text-sm"
                                 />
                             </div>
-                            <div>
-                                <label className="mb-1 block text-xs font-semibold">Plafon Kasbon (Rp)</label>
-                                <input
-                                    type="number"
-                                    min={0}
-                                    required
-                                    value={customerForm.data.credit_limit}
-                                    onChange={(e) => customerForm.setData('credit_limit', e.target.value)}
-                                    className="h-10 w-full rounded-xl border border-border bg-surface-subtle px-3 font-mono text-sm font-semibold"
-                                />
-                            </div>
+                            {summary.can_manage_limit && (
+                                <div>
+                                    <label className="mb-1 block text-xs font-semibold">Plafon Kasbon (Rp)</label>
+                                    <input
+                                        type="number"
+                                        min={0}
+                                        required
+                                        value={customerForm.data.credit_limit}
+                                        onChange={(e) => customerForm.setData('credit_limit', e.target.value)}
+                                        className="h-10 w-full rounded-xl border border-border bg-surface-subtle px-3 font-mono text-sm font-semibold"
+                                    />
+                                </div>
+                            )}
                         </div>
+
+                        {!summary.can_manage_limit && (
+                            <p className="rounded-xl bg-surface-subtle px-3 py-2 text-[11px] text-muted-foreground">
+                                Plafon kasbon awal otomatis mengikuti pengaturan toko ({formatRupiah(Number(summary.default_customer_credit_limit))}). Pengubahan plafon hanya dapat dilakukan Manajer / Super Admin.
+                            </p>
+                        )}
 
                         <div>
                             <label className="mb-1 block text-xs font-semibold">Alamat</label>
@@ -744,26 +756,28 @@ export default function KasbonIndex({
                             />
                         </div>
 
-                        <div className="flex items-center gap-4 pt-1 text-xs font-medium">
-                            <label className="flex items-center gap-2">
-                                <input
-                                    type="checkbox"
-                                    checked={customerForm.data.allow_debt}
-                                    onChange={(e) => customerForm.setData('allow_debt', e.target.checked)}
-                                    className="h-4 w-4 accent-primary"
-                                />
-                                <span>Izinkan Kasbon</span>
-                            </label>
-                            <label className="flex items-center gap-2">
-                                <input
-                                    type="checkbox"
-                                    checked={customerForm.data.is_member}
-                                    onChange={(e) => customerForm.setData('is_member', e.target.checked)}
-                                    className="h-4 w-4 accent-primary"
-                                />
-                                <span>Member Harga Khusus</span>
-                            </label>
-                        </div>
+                        {summary.can_manage_limit && (
+                            <div className="flex items-center gap-4 pt-1 text-xs font-medium">
+                                <label className="flex items-center gap-2">
+                                    <input
+                                        type="checkbox"
+                                        checked={customerForm.data.allow_debt}
+                                        onChange={(e) => customerForm.setData('allow_debt', e.target.checked)}
+                                        className="h-4 w-4 accent-primary"
+                                    />
+                                    <span>Izinkan Kasbon</span>
+                                </label>
+                                <label className="flex items-center gap-2">
+                                    <input
+                                        type="checkbox"
+                                        checked={customerForm.data.is_member}
+                                        onChange={(e) => customerForm.setData('is_member', e.target.checked)}
+                                        className="h-4 w-4 accent-primary"
+                                    />
+                                    <span>Member Harga Khusus</span>
+                                </label>
+                            </div>
+                        )}
 
                         <button
                             type="submit"

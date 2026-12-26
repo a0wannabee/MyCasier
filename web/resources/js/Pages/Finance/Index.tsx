@@ -43,7 +43,9 @@ interface FinancePageProps {
             cash_and_qris_refunds: string;
             stock_purchases_total: string;
             cash_inflow: string;
+            cash_outflow_before_stock: string;
             cash_outflow: string;
+            net_cash_flow_before_stock: string;
             net_operating_cash_flow: string;
         };
         alerts: {
@@ -354,7 +356,7 @@ export default function FinanceIndex({
                 <div className="bento-card p-5">
                     <div className="flex items-center justify-between">
                         <span className="text-xs font-semibold text-muted-foreground">
-                            Arus Kas Operasional Riil
+                            Arus Kas Bersih (Setelah Kulakan)
                         </span>
                         <Wallet className="h-4 w-4 text-sky-600" />
                     </div>
@@ -362,9 +364,9 @@ export default function FinanceIndex({
                         {formatRupiah(Number(report.cash_flow.net_operating_cash_flow))}
                     </p>
                     <p className="mt-2 text-[11px] text-muted-foreground">
-                        Nilai aset stok aktif:{' '}
+                        Sebelum kulakan:{' '}
                         <strong className="font-mono text-foreground">
-                            {formatRupiah(Number(report.alerts.inventory_asset_value))}
+                            {formatRupiah(Number(report.cash_flow.net_cash_flow_before_stock))}
                         </strong>
                     </p>
                 </div>
@@ -511,9 +513,21 @@ export default function FinanceIndex({
                                     </span>
                                 </div>
                                 <div className="flex justify-between border-t border-border pt-2">
-                                    <span className="text-muted-foreground">Total Belanja Kulakan Stok Masuk</span>
-                                    <span className="font-mono font-semibold tabular-nums">
-                                        {formatRupiah(Number(report.cash_flow.stock_purchases_total))}
+                                    <span className="text-muted-foreground">(-) Belanja Kulakan Stok Masuk</span>
+                                    <span className="font-mono font-semibold tabular-nums text-rose-600">
+                                        -{formatRupiah(Number(report.cash_flow.stock_purchases_total))}
+                                    </span>
+                                </div>
+                                <div className="flex justify-between font-bold text-foreground">
+                                    <span>Arus Kas Bersih Periode</span>
+                                    <span className="font-mono tabular-nums">
+                                        {formatRupiah(Number(report.cash_flow.net_operating_cash_flow))}
+                                    </span>
+                                </div>
+                                <div className="flex justify-between text-muted-foreground">
+                                    <span>Nilai Aset Persediaan Gudang</span>
+                                    <span className="font-mono font-semibold tabular-nums text-foreground">
+                                        {formatRupiah(Number(report.alerts.inventory_asset_value))}
                                     </span>
                                 </div>
                             </div>

@@ -132,6 +132,7 @@ class VoidTransactionAction
             $lockedProducts = Product::query()
                 ->where('store_id', $storeId)
                 ->whereIn('id', $productIds)
+                ->orderBy('id')
                 ->lockForUpdate()
                 ->get()
                 ->keyBy('id');

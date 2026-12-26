@@ -24,7 +24,21 @@ class TransactionReceiptResource extends JsonResource
             fn (float $carry, $ret): float => $carry + (float) $ret->total_refund_amount,
             0.0,
         );
+        $alreadyMonetaryRefunded = $returnsLoaded->reduce(
+            fn (float $carry, $ret): float => $carry + (float) $ret->refund_cash + (float) $ret->refund_qris,
+            0.0,
+        );
         $hasReturns = $returnsLoaded->isNotEmpty();
+
+        $debtLoaded = $this->relationLoaded('debt') ? $this->debt : null;
+        $txDebtRemaining = $debtLoaded !== null && in_array($debtLoaded->status, ['unpaid', 'partial'], true)
+            ? (float) $debtLoaded->remaining_amount
+            : 0.0;
+        $txDebtPaid = $debtLoaded !== null ? (float) $debtLoaded->paid_amount : 0.0;
+        $maxMonetaryRefund = max(
+            0.0,
+            ((float) $this->paid_cash + (float) $this->paid_qris + $txDebtPaid) - $alreadyMonetaryRefunded,
+        );
 
         return [
             'id' => $this->id,
@@ -34,6 +48,8 @@ class TransactionReceiptResource extends JsonResource
             'shift_status' => $shiftStatus,
             'can_void' => $this->status === 'completed' && $shiftStatus === 'open' && ! $hasReturns,
             'total_refunded' => number_format($totalRefunded, 2, '.', ''),
+            'tx_debt_remaining' => number_format($txDebtRemaining, 2, '.', ''),
+            'max_monetary_refund' => number_format($maxMonetaryRefund, 2, '.', ''),
             'void_reason' => $this->void_reason,
             'voided_at' => $this->voided_at?->toIso8601String(),
             'transacted_at' => $this->transacted_at?->toIso8601String(),

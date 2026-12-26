@@ -40,6 +40,7 @@ interface SettingsPageProps {
     inventoryRules: {
         block_zero_cost_sale: boolean;
         sell_price_rounding_step: number;
+        default_customer_credit_limit: number;
     };
     qris: {
         merchant_name: string;
@@ -167,6 +168,7 @@ export default function AdminSettings({
     const rulesForm = useForm({
         block_zero_cost_sale: inventoryRules.block_zero_cost_sale,
         sell_price_rounding_step: inventoryRules.sell_price_rounding_step,
+        default_customer_credit_limit: inventoryRules.default_customer_credit_limit,
     });
 
     const qrisForm = useForm<{
@@ -536,6 +538,24 @@ export default function AdminSettings({
                                 <option value={500}>Rp 500 (Default ritel Indonesia)</option>
                                 <option value={1000}>Rp 1.000</option>
                             </select>
+                        </div>
+
+                        <div>
+                            <label className="mb-1 block text-xs font-semibold">
+                                Plafon Kasbon Awal Pelanggan Baru (Rp)
+                            </label>
+                            <input
+                                type="number"
+                                min={0}
+                                value={rulesForm.data.default_customer_credit_limit}
+                                onChange={(e) =>
+                                    rulesForm.setData('default_customer_credit_limit', Number(e.target.value) || 0)
+                                }
+                                className="h-10 w-full rounded-xl border border-border bg-surface-subtle px-3 font-mono text-xs font-semibold"
+                            />
+                            <p className="mt-1 text-[11px] text-muted-foreground">
+                                Nilai default (disarankan Rp 0) saat kasir menambahkan pelanggan baru; ubah plafon per pelanggan tetap wajib Manajer/Super Admin.
+                            </p>
                         </div>
 
                         <button

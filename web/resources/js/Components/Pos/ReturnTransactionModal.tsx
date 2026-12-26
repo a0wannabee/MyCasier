@@ -53,7 +53,7 @@ export function ReturnTransactionModal({
     const [clientUuid, setClientUuid] = useState(generateUuid);
     const [lines, setLines] = useState<ReturnDraftLine[]>([]);
     const [reason, setReason] = useState('');
-    const [refundChannel, setRefundChannel] = useState<'cash' | 'qris' | 'debt'>('cash');
+    const [monetaryChannel, setMonetaryChannel] = useState<'cash' | 'qris'>('cash');
     const [pinModalOpen, setPinModalOpen] = useState(false);
     const [submitting, setSubmitting] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -80,15 +80,7 @@ export function ReturnTransactionModal({
                 }),
             );
 
-            // Default refund channel: if customer has active debt and no open shift, default to debt
-            const custDebt = Number(transaction.customer?.current_debt_balance ?? 0);
-            if (!hasOpenShift && custDebt > 0) {
-                setRefundChannel('debt');
-            } else if (!hasOpenShift) {
-                setRefundChannel('qris');
-            } else {
-                setRefundChannel('cash');
-            }
+            setMonetaryChannel(hasOpenShift ? 'cash' : 'qris');
         }
     }, [open, transaction, hasOpenShift]);
 
@@ -129,14 +121,17 @@ export function ReturnTransactionModal({
         return null;
     }
 
-    const customerDebt = Number(transaction.customer?.current_debt_balance ?? 0);
-    const canUseDebtReduction =
-        transaction.customer !== null && customerDebt >= proratedPreview.totalRefund && proratedPreview.totalRefund > 0;
+    // Mandatory Debt-First allocation: cut origin invoice Kasbon FIRST before any Cash/QRIS refund
+    const txDebtRemaining = Number(transaction.tx_debt_remaining ?? 0) || 0;
+    const mandatoryDebtReduction = Math.min(proratedPreview.totalRefund, txDebtRemaining);
+    const monetaryRefundAmount = Math.max(
+        0,
+        Math.round((proratedPreview.totalRefund - mandatoryDebtReduction) * 100) / 100,
+    );
 
     const executeReturn = async (pin: string) => {
         setSubmitting(true);
         setError(null);
-        const total = proratedPreview.totalRefund;
 
         try {
             const res = await fetch(`/pos/transactions/${transaction.id}/returns`, {
@@ -150,9 +145,15 @@ export function ReturnTransactionModal({
                     client_uuid: clientUuid,
                     manager_pin: pin,
                     reason: reason.trim(),
-                    refund_cash: refundChannel === 'cash' ? total : 0,
-                    refund_qris: refundChannel === 'qris' ? total : 0,
-                    debt_reduction_amount: refundChannel === 'debt' ? total : 0,
+                    refund_cash:
+                        monetaryRefundAmount > 0 && monetaryChannel === 'cash'
+                            ? monetaryRefundAmount
+                            : 0,
+                    refund_qris:
+                        monetaryRefundAmount > 0 && monetaryChannel === 'qris'
+                            ? monetaryRefundAmount
+                            : 0,
+                    debt_reduction_amount: mandatoryDebtReduction,
                     items: lines
                         .filter((l) => l.qty_returned > 0)
                         .map((l) => ({
@@ -331,49 +332,52 @@ export function ReturnTransactionModal({
                         </p>
                     )}
 
-                    <div className="mt-3 grid grid-cols-3 gap-1.5">
-                        <button
-                            type="button"
-                            onClick={() => setRefundChannel('cash')}
-                            className={cn(
-                                'rounded-xl border py-2 text-xs font-semibold',
-                                refundChannel === 'cash'
-                                    ? 'border-primary bg-nav-active text-nav-active-foreground'
-                                    : 'border-border bg-card text-muted-foreground',
+                    {mandatoryDebtReduction > 0 && (
+                        <div className="mt-2.5 rounded-xl bg-pink-500/12 px-3 py-2 text-xs font-semibold text-pink-800 dark:text-pink-300">
+                            Otomatis potong sisa Kasbon nota ini:{' '}
+                            <span className="font-mono font-bold">
+                                {formatRupiah(mandatoryDebtReduction)}
+                            </span>
+                        </div>
+                    )}
+
+                    {monetaryRefundAmount > 0 && (
+                        <>
+                            <p className="mt-2.5 text-[11px] font-semibold text-foreground">
+                                Kanal pengembalian dana ({formatRupiah(monetaryRefundAmount)}):
+                            </p>
+                            <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+                                <button
+                                    type="button"
+                                    onClick={() => setMonetaryChannel('cash')}
+                                    className={cn(
+                                        'rounded-xl border py-2 text-xs font-semibold',
+                                        monetaryChannel === 'cash'
+                                            ? 'border-primary bg-nav-active text-nav-active-foreground'
+                                            : 'border-border bg-card text-muted-foreground',
+                                    )}
+                                >
+                                    Tunai Laci
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setMonetaryChannel('qris')}
+                                    className={cn(
+                                        'rounded-xl border py-2 text-xs font-semibold',
+                                        monetaryChannel === 'qris'
+                                            ? 'border-primary bg-nav-active text-nav-active-foreground'
+                                            : 'border-border bg-card text-muted-foreground',
+                                    )}
+                                >
+                                    Transfer / QRIS
+                                </button>
+                            </div>
+                            {monetaryChannel === 'cash' && !hasOpenShift && (
+                                <p className="mt-2 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                                    Shift kasir belum aktif. Buka shift untuk refund tunai dari laci atau pilih Transfer/QRIS.
+                                </p>
                             )}
-                        >
-                            Tunai Laci
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => setRefundChannel('qris')}
-                            className={cn(
-                                'rounded-xl border py-2 text-xs font-semibold',
-                                refundChannel === 'qris'
-                                    ? 'border-primary bg-nav-active text-nav-active-foreground'
-                                    : 'border-border bg-card text-muted-foreground',
-                            )}
-                        >
-                            Transfer / QRIS
-                        </button>
-                        <button
-                            type="button"
-                            disabled={!canUseDebtReduction}
-                            onClick={() => setRefundChannel('debt')}
-                            className={cn(
-                                'rounded-xl border py-2 text-xs font-semibold disabled:opacity-40',
-                                refundChannel === 'debt'
-                                    ? 'border-primary bg-nav-active text-nav-active-foreground'
-                                    : 'border-border bg-card text-muted-foreground',
-                            )}
-                        >
-                            Potong Kasbon
-                        </button>
-                    </div>
-                    {refundChannel === 'cash' && !hasOpenShift && (
-                        <p className="mt-2 text-[11px] font-medium text-amber-700 dark:text-amber-300">
-                            Shift kasir belum aktif. Untuk refund tunai wajib buka shift dulu, atau pilih Transfer/Potong Kasbon.
-                        </p>
+                        </>
                     )}
                 </div>
 
@@ -406,7 +410,7 @@ export function ReturnTransactionModal({
                                 setError('Alasan retur wajib diisi.');
                                 return;
                             }
-                            if (refundChannel === 'cash' && !hasOpenShift) {
+                            if (monetaryRefundAmount > 0 && monetaryChannel === 'cash' && !hasOpenShift) {
                                 setError('Buka shift kasir terlebih dahulu untuk refund uang tunai dari laci.');
                                 return;
                             }

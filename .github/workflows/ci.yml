@@ -1,0 +1,92 @@
+name: MyCasier CI (PostgreSQL 17 + Rust + Frontend)
+
+on:
+  push:
+    branches: [main, 'feat/**', 'fix/**']
+  pull_request:
+    branches: [main]
+
+jobs:
+  laravel-pgsql17:
+    name: Laravel 12 Feature Tests (PostgreSQL 17) & Pint
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: mycasier_test
+          POSTGRES_USER: mycasier
+          POSTGRES_PASSWORD: mycasier_test_secret
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup PHP 8.3
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_pgsql, bcmath, mbstring, xml, curl, zip
+          coverage: none
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install PHP dependencies
+        working-directory: web
+        run: composer install --no-interaction --prefer-dist --optimize-autoloader
+
+      - name: Install & Build Frontend (Typecheck + Vite)
+        working-directory: web
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
+
+      - name: Prepare .env for PostgreSQL 17 testing
+        working-directory: web
+        run: |
+          cp .env.example .env
+          php artisan key:generate
+
+      - name: Check Code Formatting (Pint)
+        working-directory: web
+        run: ./vendor/bin/pint --test
+
+      - name: Run Full Test Suite on PostgreSQL 17
+        working-directory: web
+        run: ./vendor/bin/phpunit -c phpunit.pgsql.xml
+
+  rust-engine:
+    name: Rust Sidecar (cargo test & clippy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust Stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cargo Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust-engine
+
+      - name: Run Cargo Clippy
+        working-directory: rust-engine
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run Cargo Tests
+        working-directory: rust-engine
+        run: cargo test

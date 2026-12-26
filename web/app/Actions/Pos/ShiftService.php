@@ -103,7 +103,7 @@ class ShiftService
                 'type' => $type,
                 'amount' => (string) $amountDecimal,
                 'reason' => trim($reason),
-                'approved_by' => $user->id,
+                'approved_by' => $user->hasPermission('finance.manage_expenses') ? $user->id : null,
                 'created_at' => now(),
             ]);
 

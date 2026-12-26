@@ -85,45 +85,66 @@ class DatabaseSeeder extends Seeder
             $permissionIdsBySlug['products.manage'],
         ]);
 
-        // 4. Default Users (development credentials)
+        // 4. Users (production-safe: demo accounts ONLY in local/testing or SEED_DEMO_USERS=true)
+        $isDemoEnv = app()->environment(['local', 'testing'])
+            || filter_var(env('SEED_DEMO_USERS', false), FILTER_VALIDATE_BOOL);
+
+        $adminPassword = (string) env('ADMIN_PASSWORD', $isDemoEnv ? 'password123' : '');
+        $adminPin = (string) env('ADMIN_PIN', $isDemoEnv ? '123456' : '');
+
+        if (! $isDemoEnv) {
+            if (strlen($adminPassword) < 10 || $adminPassword === 'password123') {
+                throw new \RuntimeException(
+                    'Production seeding diblokir: set ADMIN_PASSWORD (min 10 karakter, bukan default) di .env.'
+                );
+            }
+            if (preg_match('/^\d{6}$/', $adminPin) !== 1 || $adminPin === '123456') {
+                throw new \RuntimeException(
+                    'Production seeding diblokir: set ADMIN_PIN (6 digit unik, bukan 123456) di .env.'
+                );
+            }
+        }
+
         $superAdmin = User::query()->firstOrCreate(
-            ['username' => 'superadmin'],
+            ['username' => (string) env('ADMIN_USERNAME', 'superadmin')],
             [
                 'store_id' => $store->id,
                 'role_id' => $superAdminRole->id,
                 'name' => 'Super Admin Toko',
-                'email' => 'admin@mycasier.local',
-                'password' => Hash::make('password123'),
-                'pin_hash' => Hash::make('123456'),
+                'email' => (string) env('ADMIN_EMAIL', 'admin@mycasier.local'),
+                'password' => Hash::make($adminPassword),
+                'pin_hash' => Hash::make($adminPin),
                 'is_active' => true,
             ]
         );
 
-        User::query()->firstOrCreate(
-            ['username' => 'manajer'],
-            [
-                'store_id' => $store->id,
-                'role_id' => $managerRole->id,
-                'name' => 'Manajer Toko',
-                'email' => 'manajer@mycasier.local',
-                'password' => Hash::make('password123'),
-                'pin_hash' => Hash::make('123456'),
-                'is_active' => true,
-            ]
-        );
+        if ($isDemoEnv) {
+            User::query()->firstOrCreate(
+                ['username' => 'manajer'],
+                [
+                    'store_id' => $store->id,
+                    'role_id' => $managerRole->id,
+                    'name' => 'Manajer Toko',
+                    'email' => 'manajer@mycasier.local',
+                    'password' => Hash::make('password123'),
+                    'pin_hash' => Hash::make('123456'),
+                    'is_active' => true,
+                ]
+            );
 
-        User::query()->firstOrCreate(
-            ['username' => 'kasir'],
-            [
-                'store_id' => $store->id,
-                'role_id' => $staffRole->id,
-                'name' => 'Pegawai Kasir',
-                'email' => 'kasir@mycasier.local',
-                'password' => Hash::make('password123'),
-                'pin_hash' => null,
-                'is_active' => true,
-            ]
-        );
+            User::query()->firstOrCreate(
+                ['username' => 'kasir'],
+                [
+                    'store_id' => $store->id,
+                    'role_id' => $staffRole->id,
+                    'name' => 'Pegawai Kasir',
+                    'email' => 'kasir@mycasier.local',
+                    'password' => Hash::make('password123'),
+                    'pin_hash' => null,
+                    'is_active' => true,
+                ]
+            );
+        }
 
         // 5. Default Units (termasuk barang curah allow_decimal = true)
         $units = [

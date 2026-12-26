@@ -7,7 +7,7 @@ pub mod routes;
 pub mod vision;
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use axum::middleware as axum_mw;
 use axum::routing::{get, post};
@@ -21,12 +21,20 @@ use crate::middleware::auth::verify_internal_token;
 pub struct AppState {
     pub config: AppConfig,
     pub started_at: Instant,
+    pub http_client: reqwest::Client,
 }
 
 pub fn build_router(config: AppConfig) -> Router {
+    let http_client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(45))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new());
+
     let state = Arc::new(AppState {
         config,
         started_at: Instant::now(),
+        http_client,
     });
 
     Router::new()

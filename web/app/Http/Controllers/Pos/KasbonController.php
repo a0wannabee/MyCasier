@@ -5,9 +5,11 @@ namespace App\Http\Controllers\Pos;
 use App\Actions\Pos\RecordDebtPaymentAction;
 use App\Actions\Pos\ShiftService;
 use App\Http\Controllers\Controller;
+use App\Models\AuditLog;
 use App\Models\Customer;
 use App\Models\CustomerDebt;
 use App\Models\DebtPayment;
+use App\Models\StoreSetting;
 use App\Models\User;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
@@ -72,6 +74,8 @@ class KasbonController extends Controller
                 'over_limit_count' => $overLimitCount,
                 'customers_count' => $customers->count(),
                 'has_open_shift' => $activeShift !== null,
+                'can_manage_limit' => $user->hasPermission('pos.override_debt_limit'),
+                'default_customer_credit_limit' => $this->getDefaultCustomerCreditLimit($user->store_id),
             ],
             'customers' => $customers->map(fn (Customer $c): array => [
                 'id' => $c->id,
@@ -122,6 +126,10 @@ class KasbonController extends Controller
 
     public function storeCustomer(Request $request): RedirectResponse
     {
+        /** @var User $user */
+        $user = $request->user();
+        $canManageLimit = $user->hasPermission('pos.override_debt_limit');
+
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:150'],
             'phone' => ['nullable', 'string', 'max:30'],
@@ -129,11 +137,17 @@ class KasbonController extends Controller
             'is_member' => ['boolean'],
             'member_tier' => ['nullable', 'string', 'max:30'],
             'allow_debt' => ['boolean'],
-            'credit_limit' => ['required', 'numeric', 'min:0'],
+            'credit_limit' => ['nullable', 'numeric', 'min:0'],
         ]);
 
-        /** @var User $user */
-        $user = $request->user();
+        // Staff (without pos.override_debt_limit) CANNOT set arbitrary credit_limit or member status
+        $defaultLimit = $this->getDefaultCustomerCreditLimit($user->store_id);
+        $creditLimit = $canManageLimit && isset($validated['credit_limit'])
+            ? (string) BigDecimal::of((string) $validated['credit_limit'])->toScale(2, RoundingMode::HALF_UP)
+            : $defaultLimit;
+        $allowDebt = $canManageLimit ? (bool) ($validated['allow_debt'] ?? true) : true;
+        $isMember = $canManageLimit && (bool) ($validated['is_member'] ?? false);
+
         $count = Customer::query()->where('store_id', $user->store_id)->count();
         $code = sprintf('CUST-%03d', $count + 1);
         while (Customer::query()->where('store_id', $user->store_id)->where('code', $code)->exists()) {
@@ -147,10 +161,10 @@ class KasbonController extends Controller
             'name' => trim($validated['name']),
             'phone' => $validated['phone'] ?? null,
             'address' => $validated['address'] ?? null,
-            'is_member' => (bool) ($validated['is_member'] ?? false),
-            'member_tier' => ! empty($validated['is_member']) ? ($validated['member_tier'] ?: 'Member') : null,
-            'allow_debt' => (bool) ($validated['allow_debt'] ?? true),
-            'credit_limit' => $validated['credit_limit'],
+            'is_member' => $isMember,
+            'member_tier' => $isMember ? ($validated['member_tier'] ?: 'Member') : null,
+            'allow_debt' => $allowDebt,
+            'credit_limit' => $creditLimit,
             'current_debt_balance' => '0.00',
         ]);
 
@@ -159,6 +173,12 @@ class KasbonController extends Controller
 
     public function updateCustomer(Request $request, Customer $customer): RedirectResponse
     {
+        /** @var User $user */
+        $user = $request->user();
+        if (! $user->hasPermission('pos.override_debt_limit')) {
+            abort(403, 'Hanya Manajer atau Super Admin yang dapat mengubah plafon dan status kasbon pelanggan.');
+        }
+
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:150'],
             'phone' => ['nullable', 'string', 'max:30'],
@@ -169,6 +189,12 @@ class KasbonController extends Controller
             'credit_limit' => ['required', 'numeric', 'min:0'],
         ]);
 
+        $oldValues = [
+            'credit_limit' => (string) $customer->credit_limit,
+            'allow_debt' => $customer->allow_debt,
+            'is_member' => $customer->is_member,
+        ];
+
         $customer->update([
             'name' => trim($validated['name']),
             'phone' => $validated['phone'] ?? null,
@@ -176,10 +202,36 @@ class KasbonController extends Controller
             'is_member' => (bool) ($validated['is_member'] ?? false),
             'member_tier' => ! empty($validated['is_member']) ? ($validated['member_tier'] ?: 'Member') : null,
             'allow_debt' => (bool) ($validated['allow_debt'] ?? true),
-            'credit_limit' => $validated['credit_limit'],
+            'credit_limit' => (string) BigDecimal::of((string) $validated['credit_limit'])->toScale(2, RoundingMode::HALF_UP),
         ]);
 
+        AuditLog::record(
+            storeId: $user->store_id,
+            eventType: 'customer.limit_updated',
+            actorId: $user->id,
+            auditableType: 'customer',
+            auditableId: $customer->id,
+            oldValues: $oldValues,
+            newValues: [
+                'credit_limit' => (string) $customer->credit_limit,
+                'allow_debt' => $customer->allow_debt,
+                'is_member' => $customer->is_member,
+            ],
+            ipAddress: $request->ip(),
+        );
+
         return back()->with('success', "Data pelanggan {$customer->name} diperbarui.");
+    }
+
+    private function getDefaultCustomerCreditLimit(int $storeId): string
+    {
+        $rules = StoreSetting::query()
+            ->where('store_id', $storeId)
+            ->where('namespace', 'inventory_rules')
+            ->value('payload') ?? [];
+
+        return (string) BigDecimal::of((string) ($rules['default_customer_credit_limit'] ?? '0'))
+            ->toScale(2, RoundingMode::HALF_UP);
     }
 
     public function recordPayment(Request $request): JsonResponse

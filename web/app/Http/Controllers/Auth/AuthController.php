@@ -11,12 +11,18 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
 class AuthController extends Controller
 {
+    private const LOGIN_MAX_ATTEMPTS = 5;
+
+    private const LOGIN_DECAY_SECONDS = 60;
+
     public function showLogin(): Response
     {
         return Inertia::render('Auth/Login');
@@ -30,22 +36,52 @@ class AuthController extends Controller
             'remember' => ['boolean'],
         ]);
 
+        $throttleKey = sprintf(
+            'auth-login:%s:%s',
+            Str::lower(trim($credentials['username'])),
+            (string) $request->ip(),
+        );
+
+        if (RateLimiter::tooManyAttempts($throttleKey, self::LOGIN_MAX_ATTEMPTS)) {
+            $seconds = RateLimiter::availableIn($throttleKey);
+
+            throw ValidationException::withMessages([
+                'username' => "Terlalu banyak percobaan login gagal. Coba lagi dalam {$seconds} detik.",
+            ]);
+        }
+
         $user = User::query()
             ->with('role')
             ->where('username', $credentials['username'])
             ->first();
 
         if (! $user || ! Hash::check($credentials['password'], $user->password)) {
+            RateLimiter::hit($throttleKey, self::LOGIN_DECAY_SECONDS);
+
+            if ($user) {
+                AuditLog::record(
+                    storeId: $user->store_id,
+                    eventType: 'auth.login_failed',
+                    actorId: $user->id,
+                    newValues: ['username' => $credentials['username']],
+                    ipAddress: $request->ip(),
+                );
+            }
+
             throw ValidationException::withMessages([
                 'username' => 'Username atau kata sandi tidak sesuai.',
             ]);
         }
 
         if (! $user->is_active) {
+            RateLimiter::hit($throttleKey, self::LOGIN_DECAY_SECONDS);
+
             throw ValidationException::withMessages([
                 'username' => 'Akun Anda sedang dinonaktifkan. Hubungi Super Admin.',
             ]);
         }
+
+        RateLimiter::clear($throttleKey);
 
         Auth::login($user, (bool) ($credentials['remember'] ?? false));
         $request->session()->regenerate();

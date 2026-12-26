@@ -9,11 +9,11 @@ use App\Models\ProductUnit;
 use App\Models\StockMovement;
 use App\Models\StockReceipt;
 use App\Models\StockReceiptItem;
+use App\Models\Store;
 use App\Models\User;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class CommitStockReceiptAction
@@ -57,13 +57,31 @@ class CommitStockReceiptAction
             $grandTotal = BigDecimal::zero()->toScale(2);
             $hasAlert = false;
 
+            // Pre-lock all affected products in deterministic ascending ID order to prevent deadlocks
+            $orderedProductIds = collect($payload['items'])
+                ->pluck('product_id')
+                ->map(fn ($id): int => (int) $id)
+                ->unique()
+                ->sort()
+                ->values()
+                ->all();
+
+            $lockedProducts = Product::query()
+                ->where('store_id', $storeId)
+                ->whereIn('id', $orderedProductIds)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('id');
+
             foreach ($payload['items'] as $idx => $itemInput) {
                 /** @var Product $product */
-                $product = Product::query()
-                    ->where('store_id', $storeId)
-                    ->where('id', $itemInput['product_id'])
-                    ->lockForUpdate()
-                    ->firstOrFail();
+                $product = $lockedProducts->get((int) $itemInput['product_id'])
+                    ?? Product::query()
+                        ->where('store_id', $storeId)
+                        ->where('id', $itemInput['product_id'])
+                        ->lockForUpdate()
+                        ->firstOrFail();
 
                 /** @var ProductUnit $buyUnit */
                 $buyUnit = ProductUnit::query()
@@ -341,20 +359,24 @@ class CommitStockReceiptAction
 
     private function generateReceiptNumber(int $storeId): string
     {
+        // Serialize receipt sequence generation per store inside the active DB transaction
+        Store::query()->where('id', $storeId)->lockForUpdate()->first();
+
         $dateCode = now()->format('Ymd');
         $prefix = "IN-{$dateCode}-";
 
-        $lastCount = StockReceipt::query()
+        $latest = StockReceipt::query()
             ->withoutGlobalScope('store')
             ->where('store_id', $storeId)
             ->where('receipt_number', 'like', "{$prefix}%")
-            ->count();
+            ->orderByDesc('receipt_number')
+            ->value('receipt_number');
 
-        $candidate = $prefix.str_pad((string) ($lastCount + 1), 4, '0', STR_PAD_LEFT);
-        if (StockReceipt::query()->withoutGlobalScope('store')->where('store_id', $storeId)->where('receipt_number', $candidate)->exists()) {
-            return $prefix.strtoupper(Str::random(4));
+        $nextSeq = 1;
+        if (is_string($latest) && preg_match('/-(\d+)$/', $latest, $m) === 1) {
+            $nextSeq = ((int) $m[1]) + 1;
         }
 
-        return $candidate;
+        return sprintf('%s%04d', $prefix, $nextSeq);
     }
 }
