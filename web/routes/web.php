@@ -1,11 +1,13 @@
 <?php
 
+use App\Http\Controllers\Admin\SettingsController;
 use App\Http\Controllers\Admin\UserManagementController;
 use App\Http\Controllers\Auth\AuthController;
 use App\Http\Controllers\Catalog\CategoryController;
 use App\Http\Controllers\Catalog\ProductController;
 use App\Http\Controllers\Catalog\SupplierController;
 use App\Http\Controllers\Catalog\UnitController;
+use App\Http\Controllers\Finance\FinanceController;
 use App\Http\Controllers\Inventory\StockInController;
 use App\Http\Controllers\OverviewController;
 use App\Http\Controllers\Pos\KasbonController;
@@ -80,8 +82,25 @@ Route::middleware('auth')->group(function (): void {
 
     // Finance Macro Dashboard — STRICTLY BLOCKED (403) FOR STAFF
     Route::middleware('permission:finance.view_dashboard')->group(function (): void {
-        Route::get('/finance', [OverviewController::class, 'modulePreview'])->defaults('module', 'finance')->name('finance');
+        Route::get('/finance', [FinanceController::class, 'index'])->name('finance');
+        Route::post('/finance/entries', [FinanceController::class, 'storeEntry'])
+            ->middleware('permission:finance.manage_expenses')
+            ->name('finance.entries.store');
+        Route::post('/finance/damage-writeoff', [FinanceController::class, 'recordDamage'])
+            ->middleware('permission:finance.manage_expenses')
+            ->name('finance.damage.store');
+        Route::get('/finance/qris-summary', [FinanceController::class, 'dailyQrisSummary'])
+            ->middleware('permission:finance.reconcile_qris')
+            ->name('finance.qris.summary');
+        Route::post('/finance/qris-reconciliations', [FinanceController::class, 'storeQrisReconciliation'])
+            ->middleware('permission:finance.reconcile_qris')
+            ->name('finance.qris.store');
     });
+
+    // Public-to-authenticated QRIS static image stream (usable by POS cashiers)
+    Route::get('/settings/qris-image/{filename}', [SettingsController::class, 'showQrisImage'])
+        ->middleware('permission:pos.access')
+        ->name('settings.qris-image');
 
     // Super Admin Users & Settings — STRICTLY BLOCKED (403) FOR STAFF & MANAGER
     Route::middleware('permission:admin.settings')->group(function (): void {
@@ -89,6 +108,13 @@ Route::middleware('auth')->group(function (): void {
         Route::post('/users', [UserManagementController::class, 'store'])->name('users.store');
         Route::put('/users/{managedUser}', [UserManagementController::class, 'update'])->name('users.update');
 
-        Route::get('/settings', [OverviewController::class, 'modulePreview'])->defaults('module', 'settings')->name('settings');
+        Route::get('/settings', [SettingsController::class, 'index'])->name('settings');
+        Route::put('/settings/profile', [SettingsController::class, 'updateProfile'])->name('settings.profile');
+        Route::put('/settings/receipt', [SettingsController::class, 'updateReceipt'])->name('settings.receipt');
+        Route::put('/settings/inventory-rules', [SettingsController::class, 'updateInventoryRules'])->name('settings.inventory-rules');
+        Route::post('/settings/qris', [SettingsController::class, 'updateQris'])->name('settings.qris');
+        Route::put('/settings/ai-vision', [SettingsController::class, 'updateAiVision'])->name('settings.ai-vision');
+        Route::put('/settings/rbac', [SettingsController::class, 'updateRbac'])->name('settings.rbac');
+        Route::get('/settings/backup-download', [SettingsController::class, 'downloadBackup'])->name('settings.backup');
     });
 });
