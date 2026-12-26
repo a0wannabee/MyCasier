@@ -1,7 +1,7 @@
 # Status Proyek & Peta Jalan Implementasi — MyCasier
 
-> **Pembaruan Terakhir:** 2026-12-26 (Core MVP + 3 Ronde Hardening Keamanan & Akuntansi Selesai — 47 Test Lulus di SQLite & PostgreSQL 17 CI)  
-> **Fase Aktif:** Core MVP Aplikasi **SELESAI** -> Tahap berikutnya: Setup & Deploy ke Laptop Server Ubuntu (`deploy/` + Cloudflare Tunnel)  
+> **Pembaruan Terakhir:** 2026-12-26 (Core MVP + Hardening + UX/AI/XLSX Polish Selesai & Live di ASUS Ubuntu 24.04 Server — 49 Test / 510 Assertions Lulus)  
+> **Fase Aktif:** Live Production di ASUS VivoBook E410MA (`Ubuntu 24.04 LTS` + Tailscale Funnel HTTPS)  
 
 ---
 
@@ -13,8 +13,8 @@
 | **Dokumentasi Fondasi (9 File)** | Selesai | `prd.md`, `architecture.md`, `schema.md`, `design-system.md`, `hardware.md`, `rules.md`, `CLAUDE.md`, `AGENTS.md`, `status.md`. |
 | **Backend Core (`web/` - Laravel 12 + PG17)** | Selesai (Day 1–7) | Auth, Dynamic RBAC, PIN Manajer, Katalog, Stok Masuk 3 jalur, Shift Laci Blind Count, Checkout Idempoten, Buku Kasbon, Void Shift Aktif, Retur Prorata, Dashboard Laba Bersih, Rekonsiliasi QRIS, & Settings + Backup 1-Klik. |
 | **Focused Sidecar (`rust-engine/` - Axum)** | Selesai | Axum `:8081`, `X-Internal-Token`, `/health`, Excel (`calamine`), & Vision AI Nota (`.webp` enhancer, Gemini/OpenAI, fuzzy matcher) + unit tests. |
-| **Frontend & Browser ESC/POS (React 19 TS)** | Selesai (Day 1–7) | Soft Bento v1.5 responsif 100% self-hosted fonts: Overview, POS, Kasbon, Stok Masuk 3 jalur, Produk, Keuangan & Rekonsiliasi QRIS, Pengguna, & Pengaturan Super Admin + `escposEncoder.ts` (WebUSB/BLE). |
-| **Paket Deploy Ubuntu + Cloudflare Tunnel** | Siap Dikerjakan | Menunggu koneksi ke laptop server Ubuntu 4GB user untuk setup native service & Cloudflare Tunnel. |
+| **Frontend & Browser ESC/POS (React 19 TS)** | Selesai (Day 1–7) | Soft Bento v1.5 responsif 100% self-hosted fonts: Live Overview, POS (`Tutup Kasir` langsung, `Uang Pas (F8)`, Zoom QRIS), Kasbon, Stok Masuk 3 jalur (`.xlsx` multi-kolom & auto-create produk baru), Produk, Keuangan & Rekonsiliasi QRIS (WIB), Pengguna (Email & PIN Manajer), & Pengaturan Super Admin + `escposEncoder.ts` (WebUSB/BLE). |
+| **Live Server Ubuntu 24.04 + Tailscale Funnel** | Aktif / Live | Deployed di laptop server Ubuntu 4GB (`Nginx + PHP-FPM 8.3 + PostgreSQL 17 + systemd mycasier-rust + Tailscale Funnel HTTPS`). |
 
 ---
 
@@ -76,7 +76,7 @@
 - [x] Form Pengaturan Super Admin (Profil & warna aksen toko, form struk + preview monospace, matriks toggle RBAC, upload QRIS Statis, aturan saran pembulatan harga jual, API Key & model AI terenkripsi, backup 1-klik).
 
 #### Milestone 7: Pengujian Akuntansi Kritis & Paket Deploy Caddy + AdGuard Home + Cloudflare Tunnel
-- [x] Automated test suite (`47 passed / 475 assertions` di SQLite & PostgreSQL 17 GitHub Actions CI + Rust `cargo clippy -D warnings` & `cargo test`) untuk presisi `NUMERIC(15,4)`, klik ganda `client_uuid`, prorata retur nota berdiskon & distribusi cap non-negatif lintas baris, anti *double-count* retur rusak + ledger 2 langkah seimbang (`return_damaged_in` + `damage_out`), perlindungan `avg_cost` saat void/retur item HPP `0`, konfirmasi harga kemasan saat konversi berubah, rumus laci shift + approval `cash_out`, rekonsiliasi QRIS, dan uji `0` kebocoran `avg_cost` historis ke `staff`.
+- [x] Automated test suite (`49 passed / 510 assertions` di SQLite & PostgreSQL 17 GitHub Actions CI + Rust `cargo clippy -D warnings` & `cargo test`) untuk presisi `NUMERIC(15,4)`, klik ganda `client_uuid`, prorata retur nota berdiskon & distribusi cap non-negatif lintas baris, anti *double-count* retur rusak + ledger 2 langkah seimbang (`return_damaged_in` + `damage_out`), perlindungan `avg_cost` saat void/retur item HPP `0`, konfirmasi harga kemasan saat konversi berubah, rumus laci shift + approval `cash_out`, rekonsiliasi QRIS, ekspor/template `.xlsx` multi-kolom, auto-create produk baru tanpa kebocoran HPP ke `staff`, dan uji `0` kebocoran `avg_cost` historis ke `staff`.
 - [ ] Paket `deploy/` siap jalan: `setup-ubuntu-dns.sh` (nonaktifkan `DNSStubListener` port 53 Ubuntu), `Caddyfile` (TLS Let's Encrypt via Cloudflare DNS-01), container `AdGuard Home` LAN DNS (panduan SSID Kasir + Static DNS / opsi DHCP AdGuard + mematikan *Private/Secure DNS*), `cloudflared` service, dan `backup-offsite.sh` ke Cloudflare R2 / Google Drive.
 
 ---
