@@ -350,5 +350,38 @@ class DatabaseSeeder extends Seeder
                 ]);
             }
         }
+
+        // 9. Demo Customers (for POS Member Pricing & Kasbon testing)
+        DB::table('customers')->updateOrInsert(
+            ['store_id' => $store->id, 'code' => 'CUST-001'],
+            [
+                'name' => 'Bu Sari (Warung Sebelah)',
+                'phone' => '0813-2200-1188',
+                'address' => 'Jl. Melati No. 12',
+                'is_member' => true,
+                'member_tier' => 'Langganan',
+                'allow_debt' => true,
+                'credit_limit' => '500000.00',
+                'current_debt_balance' => '0.00',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]
+        );
+
+        DB::table('customers')->updateOrInsert(
+            ['store_id' => $store->id, 'code' => 'CUST-002'],
+            [
+                'name' => 'Pak Budi (Pelanggan Umum)',
+                'phone' => '0856-9911-3344',
+                'address' => 'Komplek Asri Blok C-4',
+                'is_member' => false,
+                'member_tier' => null,
+                'allow_debt' => true,
+                'credit_limit' => '250000.00',
+                'current_debt_balance' => '0.00',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]
+        );
     }
 }

@@ -245,6 +245,127 @@ export interface AiConfigSummary {
     has_api_key: boolean;
 }
 
+export interface CustomerItem {
+    id: number;
+    code: string;
+    name: string;
+    phone: string | null;
+    address: string | null;
+    is_member: boolean;
+    member_tier: string | null;
+    allow_debt: boolean;
+    credit_limit: string;
+    current_debt_balance: string;
+}
+
+export interface CashDrawerLogItem {
+    id: number;
+    type: 'cash_in' | 'cash_out' | string;
+    amount: string;
+    reason: string;
+    created_at: string | null;
+}
+
+export interface ActiveShiftSummary {
+    id: number;
+    status: string;
+    cashier_name: string;
+    opened_at: string | null;
+    opening_cash: string;
+    completed_count: number;
+    voided_count: number;
+    qris_sales: string;
+    debt_sales: string;
+    cash_in: string;
+    cash_out: string;
+    drawer_logs: CashDrawerLogItem[];
+}
+
+export interface ClosedShiftSummary {
+    id: number;
+    opened_at: string | null;
+    closed_at: string | null;
+    opening_cash: string;
+    expected_closing_cash: string;
+    actual_closing_cash: string;
+    cash_difference: string;
+    closing_notes: string | null;
+    breakdown: {
+        opening_cash: string;
+        cash_sales: string;
+        qris_sales: string;
+        debt_sales: string;
+        gross_sales: string;
+        cash_debt_payments: string;
+        cash_refunds: string;
+        cash_in: string;
+        cash_out: string;
+        expected_closing_cash: string;
+        completed_count: number;
+        voided_count: number;
+    };
+}
+
+export interface TransactionReceiptItem {
+    id: number;
+    product_id: number;
+    product_name: string;
+    unit_code: string;
+    qty: string;
+    unit_sell_price: string;
+    is_member_price: boolean;
+    discount_amount: string;
+    line_total: string;
+}
+
+export interface TransactionReceipt {
+    id: number;
+    client_uuid: string;
+    invoice_number: string;
+    status: string;
+    transacted_at: string | null;
+    cashier_name: string;
+    customer: {
+        id: number;
+        code: string;
+        name: string;
+        phone: string | null;
+        is_member: boolean;
+        current_debt_balance: string;
+    } | null;
+    subtotal: string;
+    discount_amount: string;
+    tax_amount: string;
+    rounding_amount: string;
+    grand_total: string;
+    payment_method: 'cash' | 'qris_static' | 'debt' | 'split' | string;
+    paid_cash: string;
+    cash_received: string;
+    change_amount: string;
+    paid_qris: string;
+    qris_buyer_note: string | null;
+    debt_amount: string;
+    items: TransactionReceiptItem[];
+}
+
+export interface ReceiptConfig {
+    store_name: string;
+    store_address: string;
+    store_phone: string;
+    paper_width_mm: number;
+    header_lines: string[];
+    footer_lines: string[];
+    show_cashier_name: boolean;
+    show_customer_total_debt: boolean;
+    auto_kick_drawer_on_cash: boolean;
+}
+
+export interface QrisConfig {
+    merchant_name: string;
+    nmid: string;
+    image_url: string | null;
+}
+
 export interface SharedPageProps {
     appName: string;
     store: StoreSummary | null;

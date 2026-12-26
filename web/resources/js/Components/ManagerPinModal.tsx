@@ -8,7 +8,7 @@ interface ManagerPinModalProps {
     subtitle?: string;
     requiredPermission: 'pos.void_approve' | 'pos.return_approve' | 'pos.override_debt_limit';
     onClose: () => void;
-    onVerified: (approver: { id: number; name: string; role: string }) => void;
+    onVerified: (approver: { id: number; name: string; role: string }, pin: string) => void;
 }
 
 export function ManagerPinModal({
@@ -75,7 +75,7 @@ export function ManagerPinModal({
                 return;
             }
 
-            onVerified(json.approver);
+            onVerified(json.approver, value);
             onClose();
         } catch {
             setError('Gagal menghubungi server untuk verifikasi PIN.');
