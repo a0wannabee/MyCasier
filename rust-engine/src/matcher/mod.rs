@@ -124,28 +124,31 @@ pub fn match_receipt_item(
         }
     }
 
-    if let Some(alias) = best_alias {
-        if let Some(prod) = catalog.iter().find(|p| p.id == alias.product_id) {
-            let chosen_unit = alias
-                .product_unit_id
-                .and_then(|uid| prod.units.iter().find(|u| u.product_unit_id == uid))
-                .or_else(|| pick_best_unit(prod, unit_hint.as_deref()));
+    if let Some((alias, prod)) = best_alias.and_then(|a| {
+        catalog
+            .iter()
+            .find(|p| p.id == a.product_id)
+            .map(|p| (a, p))
+    }) {
+        let chosen_unit = alias
+            .product_unit_id
+            .and_then(|uid| prod.units.iter().find(|u| u.product_unit_id == uid))
+            .or_else(|| pick_best_unit(prod, unit_hint.as_deref()));
 
-            return MatchOutcome {
-                matched_product_id: Some(prod.id),
-                matched_product_name: Some(prod.name.clone()),
-                matched_product_unit_id: chosen_unit.map(|u| u.product_unit_id),
-                matched_unit_code: chosen_unit.map(|u| u.unit_code.clone()),
-                confidence_score: 1.0,
-                match_status: "exact_alias",
-                top_candidates: vec![CandidateProduct {
-                    product_id: prod.id,
-                    product_name: prod.name.clone(),
-                    sku: prod.sku.clone(),
-                    score: 1.0,
-                }],
-            };
-        }
+        return MatchOutcome {
+            matched_product_id: Some(prod.id),
+            matched_product_name: Some(prod.name.clone()),
+            matched_product_unit_id: chosen_unit.map(|u| u.product_unit_id),
+            matched_unit_code: chosen_unit.map(|u| u.unit_code.clone()),
+            confidence_score: 1.0,
+            match_status: "exact_alias",
+            top_candidates: vec![CandidateProduct {
+                product_id: prod.id,
+                product_name: prod.name.clone(),
+                sku: prod.sku.clone(),
+                score: 1.0,
+            }],
+        };
     }
 
     // 2. Fuzzy similarity against store catalog (Jaro-Winkler + Token overlap)
@@ -228,14 +231,12 @@ fn pick_best_unit<'a>(
     prod: &'a CatalogProductInfo,
     unit_hint: Option<&str>,
 ) -> Option<&'a CatalogUnitInfo> {
-    if let Some(hint) = unit_hint {
-        if let Some(exact) = prod
-            .units
+    if let Some(exact) = unit_hint.and_then(|hint| {
+        prod.units
             .iter()
             .find(|u| u.unit_code.eq_ignore_ascii_case(hint))
-        {
-            return Some(exact);
-        }
+    }) {
+        return Some(exact);
     }
 
     prod.units
