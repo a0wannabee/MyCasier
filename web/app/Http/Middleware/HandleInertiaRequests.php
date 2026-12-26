@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Models\Store;
+use App\Models\StoreSetting;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
 
@@ -22,6 +23,12 @@ class HandleInertiaRequests extends Middleware
     {
         $user = $request->user()?->loadMissing(['role', 'store']);
         $store = $user?->store ?? Store::query()->where('is_active', true)->first();
+        $branding = $store
+            ? (StoreSetting::query()
+                ->where('store_id', $store->id)
+                ->where('namespace', 'branding')
+                ->value('payload') ?? [])
+            : [];
 
         return [
             ...parent::share($request),
@@ -32,6 +39,7 @@ class HandleInertiaRequests extends Middleware
                 'code' => $store->code,
                 'name' => $store->name,
                 'timezone' => $store->timezone,
+                'primary_hex' => $branding['primary_hex'] ?? '#2563EB',
             ] : null,
             'auth' => [
                 'user' => $user ? [

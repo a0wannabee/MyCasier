@@ -5,13 +5,18 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
 use App\Models\Permission;
+use App\Models\Product;
 use App\Models\Role;
 use App\Models\StoreSetting;
 use App\Models\User;
+use Illuminate\Contracts\Encryption\DecryptException;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -52,6 +57,31 @@ class SettingsController extends Controller
             ->orderBy('id')
             ->get(['id', 'slug', 'module', 'description']);
 
+        $hasApiKey = ! empty($aiVision['api_key_encrypted']) || trim((string) env('GEMINI_API_KEY', '')) !== '';
+        $aiProvider = (string) ($aiVision['provider'] ?? 'gemini');
+        $rawAiModel = (string) ($aiVision['model'] ?? '');
+        // Auto-upgrade unconfigured legacy placeholder slug to active Google AI Studio model
+        if (! $hasApiKey && in_array($rawAiModel, ['', 'gemini-3.8-flash', 'gemini-3.5-flash-lite'], true)) {
+            $effectiveAiModel = $aiProvider === 'openai' ? 'gpt-4o-mini' : 'gemini-2.5-flash';
+        } else {
+            $effectiveAiModel = $rawAiModel !== '' ? $rawAiModel : ($aiProvider === 'openai' ? 'gpt-4o-mini' : 'gemini-2.5-flash');
+        }
+
+        $activeUsersCount = User::query()
+            ->where('store_id', $user->store_id)
+            ->where('is_active', true)
+            ->count();
+        $activeProductsCount = Product::query()
+            ->where('store_id', $user->store_id)
+            ->where('is_active', true)
+            ->count();
+
+        $addrTrim = trim((string) ($store->address ?? ''));
+        $phoneTrim = trim((string) ($store->phone ?? ''));
+        $profileReady = $addrTrim !== ''
+            && ! str_contains($addrTrim, 'atur di Pengaturan')
+            && $phoneTrim !== '';
+
         return Inertia::render('Admin/Settings', [
             'storeProfile' => [
                 'id' => $store->id,
@@ -86,9 +116,19 @@ class SettingsController extends Controller
                 'image_url' => $qris['image_url'] ?? null,
             ],
             'aiVision' => [
-                'provider' => $aiVision['provider'] ?? 'gemini',
-                'model' => $aiVision['model'] ?? 'gemini-3.8-flash',
-                'has_api_key' => ! empty($aiVision['api_key_encrypted']),
+                'provider' => $aiProvider,
+                'model' => $effectiveAiModel,
+                'custom_prompt' => (string) ($aiVision['custom_prompt'] ?? ''),
+                'has_api_key' => $hasApiKey,
+            ],
+            'setupChecklist' => [
+                'profile_ready' => $profileReady,
+                'ai_key_ready' => $hasApiKey,
+                'qris_ready' => ! empty($qris['image_url']),
+                'team_ready' => $activeUsersCount >= 2,
+                'active_users_count' => $activeUsersCount,
+                'catalog_ready' => $activeProductsCount > 0,
+                'active_products_count' => $activeProductsCount,
             ],
             'roles' => $roles,
             'permissions' => $permissions,
@@ -245,8 +285,9 @@ class SettingsController extends Controller
     {
         $validated = $request->validate([
             'provider' => ['required', 'in:gemini,openai'],
-            'model' => ['required', 'string', 'max:80'],
+            'model' => ['required', 'string', 'max:80', 'regex:/^[A-Za-z0-9._-]+$/'],
             'api_key' => ['nullable', 'string', 'max:255'],
+            'custom_prompt' => ['nullable', 'string', 'max:1000'],
             'clear_api_key' => ['boolean'],
         ]);
 
@@ -264,12 +305,17 @@ class SettingsController extends Controller
             $encryptedKey = Crypt::encryptString(trim($validated['api_key']));
         }
 
+        $customPrompt = array_key_exists('custom_prompt', $validated)
+            ? (trim((string) $validated['custom_prompt']) ?: null)
+            : ($existing['custom_prompt'] ?? null);
+
         StoreSetting::query()->updateOrCreate(
             ['store_id' => $user->store_id, 'namespace' => 'ai_vision'],
             [
                 'payload' => [
                     'provider' => $validated['provider'],
                     'model' => trim($validated['model']),
+                    'custom_prompt' => $customPrompt,
                     'api_key_encrypted' => $encryptedKey,
                 ],
                 'updated_by' => $user->id,
@@ -277,6 +323,179 @@ class SettingsController extends Controller
         );
 
         return back()->with('success', 'Konfigurasi Vision AI Nota & enkripsi API Key disimpan.');
+    }
+
+    public function testAiVision(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'provider' => ['required', 'in:gemini,openai'],
+            'model' => ['required', 'string', 'max:80', 'regex:/^[A-Za-z0-9._-]+$/'],
+            'api_key' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        /** @var User $user */
+        $user = $request->user();
+        $provider = $validated['provider'];
+        $requestedModel = preg_replace('#^models/#', '', trim($validated['model'])) ?: 'gemini-2.5-flash';
+
+        $apiKey = trim((string) ($validated['api_key'] ?? ''));
+        if ($apiKey === '') {
+            $existing = StoreSetting::query()
+                ->where('store_id', $user->store_id)
+                ->where('namespace', 'ai_vision')
+                ->value('payload') ?? [];
+
+            if (! empty($existing['api_key_encrypted'])) {
+                try {
+                    $apiKey = trim(Crypt::decryptString((string) $existing['api_key_encrypted']));
+                } catch (DecryptException) {
+                    $apiKey = '';
+                }
+            }
+
+            if ($apiKey === '' && $provider === 'gemini') {
+                $apiKey = trim((string) env('GEMINI_API_KEY', ''));
+            }
+        }
+
+        if ($apiKey === '') {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Tempel API Key terlebih dahulu di kolom API Key sebelum menekan Tes Koneksi.',
+            ], 422);
+        }
+
+        $startedAt = microtime(true);
+
+        try {
+            if ($provider === 'gemini') {
+                $res = Http::timeout(12)
+                    ->acceptJson()
+                    ->withHeaders(['x-goog-api-key' => $apiKey])
+                    ->get('https://generativelanguage.googleapis.com/v1beta/models', [
+                        'pageSize' => 100,
+                    ]);
+
+                $latencyMs = (int) round((microtime(true) - $startedAt) * 1000);
+
+                if (! $res->successful()) {
+                    $errMsg = (string) data_get($res->json(), 'error.message', '');
+
+                    return response()->json([
+                        'ok' => false,
+                        'latency_ms' => $latencyMs,
+                        'message' => sprintf(
+                            'Google Gemini menolak API Key (HTTP %d)%s',
+                            $res->status(),
+                            $errMsg !== '' ? ": {$errMsg}" : '. Pastikan API Key dibuat dari Google AI Studio (aistudio.google.com).',
+                        ),
+                    ], 422);
+                }
+
+                $rawModels = collect($res->json('models', []))
+                    ->filter(fn ($m): bool => is_array($m)
+                        && in_array('generateContent', $m['supportedGenerationMethods'] ?? [], true))
+                    ->map(fn ($m): string => (string) preg_replace('#^models/#', '', (string) ($m['name'] ?? '')))
+                    ->filter(fn (string $name): bool => str_starts_with($name, 'gemini-')
+                        && ! str_contains($name, 'tts')
+                        && ! str_contains($name, 'embedding')
+                        && ! str_contains($name, 'aqa'))
+                    ->unique()
+                    ->values()
+                    ->all();
+
+                $preferred = [
+                    'gemini-2.5-flash',
+                    'gemini-2.5-flash-lite',
+                    'gemini-2.5-pro',
+                    'gemini-2.0-flash',
+                    'gemini-2.0-flash-lite',
+                ];
+
+                usort($rawModels, function (string $a, string $b) use ($preferred): int {
+                    $idxA = array_search($a, $preferred, true);
+                    $idxB = array_search($b, $preferred, true);
+                    if ($idxA !== false && $idxB !== false) {
+                        return $idxA <=> $idxB;
+                    }
+                    if ($idxA !== false) {
+                        return -1;
+                    }
+                    if ($idxB !== false) {
+                        return 1;
+                    }
+
+                    return strcmp($b, $a);
+                });
+
+                $modelValid = in_array($requestedModel, $rawModels, true);
+                $suggested = $rawModels[0] ?? 'gemini-2.5-flash';
+
+                return response()->json([
+                    'ok' => true,
+                    'latency_ms' => $latencyMs,
+                    'model_valid' => $modelValid,
+                    'selected_model' => $requestedModel,
+                    'suggested_model' => $suggested,
+                    'available_models' => array_slice($rawModels, 0, 12),
+                    'message' => $modelValid
+                        ? "Koneksi Google Gemini berhasil ({$latencyMs} ms)! Model '{$requestedModel}' aktif & siap membaca foto nota."
+                        : "API Key valid ({$latencyMs} ms), tetapi model '{$requestedModel}' tidak tersedia di akun Google AI Studio ini. Klik salah satu model tersedia di bawah (disarankan: {$suggested}) lalu klik Simpan.",
+                ]);
+            }
+
+            // OpenAI Vision validation
+            $res = Http::timeout(12)
+                ->acceptJson()
+                ->withToken($apiKey)
+                ->get('https://api.openai.com/v1/models');
+
+            $latencyMs = (int) round((microtime(true) - $startedAt) * 1000);
+
+            if (! $res->successful()) {
+                $errMsg = (string) data_get($res->json(), 'error.message', '');
+
+                return response()->json([
+                    'ok' => false,
+                    'latency_ms' => $latencyMs,
+                    'message' => sprintf(
+                        'OpenAI menolak API Key (HTTP %d)%s',
+                        $res->status(),
+                        $errMsg !== '' ? ": {$errMsg}" : '. Periksa kembali API Key OpenAI Anda.',
+                    ),
+                ], 422);
+            }
+
+            $openAiModels = collect($res->json('data', []))
+                ->map(fn ($m): string => (string) ($m['id'] ?? ''))
+                ->filter(fn (string $id): bool => str_starts_with($id, 'gpt-4o') || str_starts_with($id, 'gpt-4.1'))
+                ->unique()
+                ->sort()
+                ->values()
+                ->all();
+
+            $modelValid = count($openAiModels) === 0 || in_array($requestedModel, $openAiModels, true);
+            $suggested = in_array('gpt-4o-mini', $openAiModels, true)
+                ? 'gpt-4o-mini'
+                : ($openAiModels[0] ?? 'gpt-4o-mini');
+
+            return response()->json([
+                'ok' => true,
+                'latency_ms' => $latencyMs,
+                'model_valid' => $modelValid,
+                'selected_model' => $requestedModel,
+                'suggested_model' => $suggested,
+                'available_models' => array_slice($openAiModels, 0, 12),
+                'message' => $modelValid
+                    ? "Koneksi OpenAI berhasil ({$latencyMs} ms)! Model '{$requestedModel}' siap membaca foto nota."
+                    : "API Key OpenAI valid ({$latencyMs} ms), namun model '{$requestedModel}' tidak ditemukan. Pilih salah satu model di bawah (disarankan: {$suggested}).",
+            ]);
+        } catch (ConnectionException $e) {
+            return response()->json([
+                'ok' => false,
+                'message' => 'Server tidak dapat menjangkau internet API Vision AI: '.$e->getMessage(),
+            ], 502);
+        }
     }
 
     public function updateRbac(Request $request): RedirectResponse

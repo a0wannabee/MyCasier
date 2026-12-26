@@ -48,7 +48,7 @@ interface AppShellProps {
 }
 
 export function AppShell({ children }: AppShellProps) {
-    const { auth, flash, currentRoute } = usePage<SharedPageProps>().props;
+    const { auth, flash, currentRoute, store } = usePage<SharedPageProps>().props;
     const [isDark, setIsDark] = useState(false);
     const [menuOpen, setMenuOpen] = useState(false);
     const [pinTestOpen, setPinTestOpen] = useState(false);
@@ -58,6 +58,12 @@ export function AppShell({ children }: AppShellProps) {
     useEffect(() => {
         setIsDark(document.documentElement.classList.contains('dark'));
     }, []);
+
+    useEffect(() => {
+        if (store?.primary_hex && /^#[0-9A-Fa-f]{6}$/.test(store.primary_hex)) {
+            document.documentElement.style.setProperty('--primary', store.primary_hex);
+        }
+    }, [store?.primary_hex]);
 
     useEffect(() => {
         setDismissedFlash(null);

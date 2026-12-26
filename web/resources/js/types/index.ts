@@ -3,6 +3,7 @@ export interface StoreSummary {
     code: string;
     name: string;
     timezone: string;
+    primary_hex?: string;
 }
 
 export interface AuthUser {
