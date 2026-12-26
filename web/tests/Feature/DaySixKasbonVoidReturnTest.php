@@ -217,17 +217,15 @@ class DaySixKasbonVoidReturnTest extends TestCase
         $this->assertSame('115.0000', (string) $indomie->fresh()->stock_qty); // 120 - 10 + 5
         $this->assertSame('17325.00', (string) $customer->fresh()->current_debt_balance); // 34650 - 17325
 
-        // Now open a new shift and return 2 pcs as damaged_writeoff via Cash Refund!
-        // Prorated for 2 pcs (20%): line_sub = 7.000, disc_share = 700, tax_share = 630 -> refund = 6.930
-        $this->actingAs($kasir)->postJson('/pos/shifts/open', ['opening_cash' => 50000])->assertCreated();
-
+        // Return 2 more pcs as damaged_writeoff: because origin invoice still has unpaid Kasbon,
+        // Debt-First rule enforces debt_reduction_amount = 6.930 (no cash payout on unpaid Kasbon!)
         $ret2 = $this->actingAs($kasir)->postJson("/pos/transactions/{$txId}/returns", [
             'client_uuid' => (string) Str::uuid(),
             'manager_pin' => '123456',
             'reason' => '2 bungkus sobek / rusak',
-            'refund_cash' => 6930,
+            'refund_cash' => 0,
             'refund_qris' => 0,
-            'debt_reduction_amount' => 0,
+            'debt_reduction_amount' => 6930,
             'items' => [
                 [
                     'transaction_item_id' => $txItemId,
@@ -238,7 +236,7 @@ class DaySixKasbonVoidReturnTest extends TestCase
         ])->assertCreated();
 
         $ret2Model = TransactionReturn::query()->findOrFail($ret2->json('return.id'));
-        $this->assertNotNull($ret2Model->cashier_shift_id);
+        $this->assertNull($ret2Model->cashier_shift_id);
         // COGS reversed for damaged item too (2 * 2960 = 5920.00) -> removed from Net Sales COGS
         $this->assertSame('5920.00', (string) $ret2Model->total_cogs_reversed);
         // Sellable stock remains 115.0000 (NOT restocked!)
@@ -252,11 +250,42 @@ class DaySixKasbonVoidReturnTest extends TestCase
         $this->assertSame('-2.0000', (string) $damageMovement->qty_change);
         $this->assertSame('2960.0000', (string) $damageMovement->unit_cost);
 
-        // Shift expected closing cash = 50.000 - 6.930 (cash refund) = 43.070
+        // Now verify Cash Refund on a Cash-paid invoice reduces active shift drawer accurately
+        $this->actingAs($kasir)->postJson('/pos/shifts/open', ['opening_cash' => 50000])->assertCreated();
+
+        $cashTx = $this->actingAs($kasir)->postJson('/pos/checkout', [
+            'client_uuid' => (string) Str::uuid(),
+            'payment_method' => 'cash',
+            'paid_cash' => 14000,
+            'cash_received' => 14000,
+            'paid_qris' => 0,
+            'debt_amount' => 0,
+            'items' => [
+                ['product_id' => $indomie->id, 'product_unit_id' => $pcsUnit->id, 'qty' => 4],
+            ],
+        ])->assertCreated();
+
+        $this->actingAs($kasir)->postJson('/pos/transactions/'.$cashTx->json('transaction.id').'/returns', [
+            'client_uuid' => (string) Str::uuid(),
+            'manager_pin' => '123456',
+            'reason' => 'Retur tunai 2 pcs',
+            'refund_cash' => 7000,
+            'refund_qris' => 0,
+            'debt_reduction_amount' => 0,
+            'items' => [
+                [
+                    'transaction_item_id' => (int) $cashTx->json('transaction.items.0.id'),
+                    'qty_returned' => 2,
+                    'restock_condition' => 'good_restock',
+                ],
+            ],
+        ])->assertCreated();
+
+        // Shift expected closing cash = 50.000 + 14.000 (cash sale) - 7.000 (cash refund) = 57.000
         $this->actingAs($kasir)->postJson('/pos/shifts/close', [
-            'actual_closing_cash' => 43070,
+            'actual_closing_cash' => 57000,
         ])->assertOk()
-            ->assertJsonPath('closed_shift.expected_closing_cash', '43070.00')
+            ->assertJsonPath('closed_shift.expected_closing_cash', '57000.00')
             ->assertJsonPath('closed_shift.cash_difference', '0.00');
     }
 }

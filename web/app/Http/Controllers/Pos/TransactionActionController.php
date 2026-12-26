@@ -82,7 +82,7 @@ class TransactionActionController extends Controller
         );
 
         $returnRecord = $result['return'];
-        $refreshedTx = $transaction->fresh(['items', 'cashier', 'customer', 'shift', 'returns']);
+        $refreshedTx = $transaction->fresh(['items', 'cashier', 'customer', 'shift', 'returns', 'debt']);
 
         $affectedProductIds = $returnRecord->items->pluck('product_id')->unique()->all();
         $updatedStocks = Product::query()

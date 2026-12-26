@@ -63,7 +63,9 @@ Route::middleware('auth')->group(function (): void {
 
         Route::get('/kasbon', [KasbonController::class, 'index'])->name('kasbon');
         Route::post('/kasbon/customers', [KasbonController::class, 'storeCustomer'])->name('kasbon.customers.store');
-        Route::put('/kasbon/customers/{customer}', [KasbonController::class, 'updateCustomer'])->name('kasbon.customers.update');
+        Route::put('/kasbon/customers/{customer}', [KasbonController::class, 'updateCustomer'])
+            ->middleware('permission:pos.override_debt_limit')
+            ->name('kasbon.customers.update');
         Route::post('/kasbon/payments', [KasbonController::class, 'recordPayment'])->name('kasbon.payments.store');
     });
 

@@ -327,6 +327,8 @@ export interface TransactionReceipt {
     shift_status?: string | null;
     can_void?: boolean;
     total_refunded?: string;
+    tx_debt_remaining?: string;
+    max_monetary_refund?: string;
     void_reason?: string | null;
     voided_at?: string | null;
     transacted_at: string | null;

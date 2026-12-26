@@ -86,6 +86,10 @@ fn resolve_safe_path(base_dir: &Path, relative_path: &str) -> Result<PathBuf, Ap
         }
     }
 
+    let canonical_base = std::fs::canonicalize(base_dir).map_err(|_| {
+        AppError::Internal("Direktori storage dasar tidak ditemukan atau tidak dapat diakses".into())
+    })?;
+
     let full_path = base_dir.join(rel);
     if !full_path.exists() {
         return Err(AppError::BadRequest(format!(
@@ -94,7 +98,17 @@ fn resolve_safe_path(base_dir: &Path, relative_path: &str) -> Result<PathBuf, Ap
         )));
     }
 
-    Ok(full_path)
+    let canonical_full = std::fs::canonicalize(&full_path).map_err(|_| {
+        AppError::BadRequest(format!("File tidak dapat diakses: {}", relative_path))
+    })?;
+
+    if !canonical_full.starts_with(&canonical_base) {
+        return Err(AppError::BadRequest(
+            "Akses file di luar direktori storage ditolak".into(),
+        ));
+    }
+
+    Ok(canonical_full)
 }
 
 pub fn parse_spreadsheet_file(

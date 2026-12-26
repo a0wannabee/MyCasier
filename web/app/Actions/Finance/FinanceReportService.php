@@ -192,10 +192,15 @@ class FinanceReportService
             ->plus($totalOtherIncome)
             ->toScale(2, RoundingMode::HALF_UP);
 
-        $cashOutflow = $cashAndQrisRefunds
+        $cashOutflowBeforeStock = $cashAndQrisRefunds
             ->plus($totalExpenses)
             ->toScale(2, RoundingMode::HALF_UP);
 
+        $cashOutflow = $cashOutflowBeforeStock
+            ->plus($stockPurchasesTotal)
+            ->toScale(2, RoundingMode::HALF_UP);
+
+        $netCashFlowBeforeStock = $cashInflow->minus($cashOutflowBeforeStock)->toScale(2, RoundingMode::HALF_UP);
         $netOperatingCashFlow = $cashInflow->minus($cashOutflow)->toScale(2, RoundingMode::HALF_UP);
 
         // Inventory Asset Value (current snapshot)
@@ -253,7 +258,9 @@ class FinanceReportService
                 'cash_and_qris_refunds' => (string) $cashAndQrisRefunds->toScale(2, RoundingMode::HALF_UP),
                 'stock_purchases_total' => (string) $stockPurchasesTotal->toScale(2, RoundingMode::HALF_UP),
                 'cash_inflow' => (string) $cashInflow,
+                'cash_outflow_before_stock' => (string) $cashOutflowBeforeStock,
                 'cash_outflow' => (string) $cashOutflow,
+                'net_cash_flow_before_stock' => (string) $netCashFlowBeforeStock,
                 'net_operating_cash_flow' => (string) $netOperatingCashFlow,
             ],
             'alerts' => [
