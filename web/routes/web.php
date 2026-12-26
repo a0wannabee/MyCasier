@@ -8,7 +8,9 @@ use App\Http\Controllers\Catalog\SupplierController;
 use App\Http\Controllers\Catalog\UnitController;
 use App\Http\Controllers\Inventory\StockInController;
 use App\Http\Controllers\OverviewController;
+use App\Http\Controllers\Pos\KasbonController;
 use App\Http\Controllers\Pos\PosController;
+use App\Http\Controllers\Pos\TransactionActionController;
 use Illuminate\Support\Facades\Route;
 
 // Guest routes
@@ -54,8 +56,13 @@ Route::middleware('auth')->group(function (): void {
         Route::post('/pos/shifts/close', [PosController::class, 'closeShift'])->name('pos.shifts.close');
         Route::post('/pos/checkout', [PosController::class, 'checkout'])->name('pos.checkout');
         Route::post('/pos/customers/quick', [PosController::class, 'quickCreateCustomer'])->name('pos.customers.quick');
+        Route::post('/pos/transactions/{transaction}/void', [TransactionActionController::class, 'void'])->name('pos.transactions.void');
+        Route::post('/pos/transactions/{transaction}/returns', [TransactionActionController::class, 'storeReturn'])->name('pos.transactions.returns');
 
-        Route::get('/kasbon', [OverviewController::class, 'modulePreview'])->defaults('module', 'kasbon')->name('kasbon');
+        Route::get('/kasbon', [KasbonController::class, 'index'])->name('kasbon');
+        Route::post('/kasbon/customers', [KasbonController::class, 'storeCustomer'])->name('kasbon.customers.store');
+        Route::put('/kasbon/customers/{customer}', [KasbonController::class, 'updateCustomer'])->name('kasbon.customers.update');
+        Route::post('/kasbon/payments', [KasbonController::class, 'recordPayment'])->name('kasbon.payments.store');
     });
 
     // Stock-In Manual, Excel Rust Parser, & AI Receipt (Days 3-4)

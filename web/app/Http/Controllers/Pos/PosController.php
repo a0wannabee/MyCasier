@@ -64,14 +64,9 @@ class PosController extends Controller
         $shiftPayload = $activeShift !== null ? $this->serializeActiveShift($activeShift) : null;
 
         $recentTransactions = Transaction::query()
-            ->with(['items', 'cashier', 'customer'])
-            ->when(
-                $activeShift !== null,
-                fn ($q) => $q->where('cashier_shift_id', $activeShift->id),
-                fn ($q) => $q->where('cashier_id', $user->id),
-            )
+            ->with(['items', 'cashier', 'customer', 'shift', 'returns'])
             ->orderByDesc('transacted_at')
-            ->limit(15)
+            ->limit(25)
             ->get();
 
         $receiptSetting = StoreSetting::query()
@@ -280,7 +275,7 @@ class PosController extends Controller
                 ? 'Transaksi sudah tersimpan sebelumnya (idempoten).'
                 : 'Transaksi berhasil diselesaikan.',
             'idempotent_replay' => $result['idempotent_replay'],
-            'transaction' => (new TransactionReceiptResource($result['transaction']))->resolve($request),
+            'transaction' => (new TransactionReceiptResource($result['transaction']->load(['shift', 'returns'])))->resolve($request),
             'updated_stocks' => $updatedStocks,
             'updated_customer' => $updatedCustomer,
             'shift' => $activeShift !== null ? $this->serializeActiveShift($activeShift) : null,
