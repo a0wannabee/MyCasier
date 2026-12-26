@@ -292,6 +292,7 @@ pub fn parse_spreadsheet_file(
             ));
         }
 
+        let is_clean = warnings.is_empty();
         let parsed = ParsedExcelRow {
             row_number,
             sku_or_barcode,
@@ -301,10 +302,10 @@ pub fn parse_spreadsheet_file(
             qty_input,
             unit_buy_price,
             line_discount,
-            warnings: warnings.clone(),
+            warnings,
         };
 
-        if warnings.is_empty() {
+        if is_clean {
             valid_rows.push(parsed);
         } else {
             warning_rows.push(parsed);

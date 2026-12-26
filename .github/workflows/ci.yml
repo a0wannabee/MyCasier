@@ -65,7 +65,13 @@ jobs:
 
       - name: Run Full Test Suite on PostgreSQL 17
         working-directory: web
-        run: ./vendor/bin/phpunit -c phpunit.pgsql.xml
+        run: |
+          set -o pipefail
+          ./vendor/bin/phpunit -c phpunit.pgsql.xml 2>&1 | tee /tmp/phpunit.log || {
+            MSG=$(tail -n 35 /tmp/phpunit.log | tr '\n' ' ' | sed 's/%/%25/g')
+            echo "::error title=PHPUnit PG17 Failure::${MSG}"
+            exit 1
+          }
 
   rust-engine:
     name: Rust Sidecar (cargo test & clippy)
@@ -85,8 +91,20 @@ jobs:
 
       - name: Run Cargo Clippy
         working-directory: rust-engine
-        run: cargo clippy --all-targets -- -D warnings
+        run: |
+          set -o pipefail
+          cargo clippy --all-targets -- -D warnings 2>&1 | tee /tmp/clippy.log || {
+            MSG=$(grep -E "(error|warning|-->)" /tmp/clippy.log | head -n 20 | tr '\n' ' ')
+            echo "::error title=Cargo Clippy Failure::${MSG}"
+            exit 1
+          }
 
       - name: Run Cargo Tests
         working-directory: rust-engine
-        run: cargo test
+        run: |
+          set -o pipefail
+          cargo test 2>&1 | tee /tmp/cargotest.log || {
+            MSG=$(tail -n 30 /tmp/cargotest.log | tr '\n' ' ')
+            echo "::error title=Cargo Test Failure::${MSG}"
+            exit 1
+          }
