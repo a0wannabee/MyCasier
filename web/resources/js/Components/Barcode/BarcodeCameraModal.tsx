@@ -17,7 +17,7 @@ interface NativeBarcodeDetectorConstructor {
     getSupportedFormats?: () => Promise<string[]>;
 }
 
-// Strictly 1D retail formats ONLY — never QR Code, so BPOM/promo QR codes beside EAN-13 are ignored!
+// Strictly 1D retail formats only (no QR Code), so BPOM/promo QR codes beside EAN-13 are ignored.
 const RETAIL_1D_FORMATS = [
     'ean_13',
     'ean_8',
@@ -270,6 +270,18 @@ export function BarcodeCameraModal({
         };
     }, [open, facingMode, mode]);
 
+    useEffect(() => {
+        if (!open) return;
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                onCloseRef.current();
+            }
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [open]);
+
     const toggleTorch = async () => {
         const track = streamRef.current?.getVideoTracks()[0];
         if (!track) return;
@@ -289,16 +301,24 @@ export function BarcodeCameraModal({
     }
 
     return (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-2 backdrop-blur-xs sm:items-center sm:p-4">
-            <div className="w-full max-w-md overflow-hidden rounded-3xl border border-border bg-surface shadow-2xl">
+        <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="barcode-camera-modal-title"
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-2 backdrop-blur-xs sm:items-center sm:p-4"
+        >
+            <div className="w-full max-w-md overflow-hidden rounded-[22px] border border-border bg-card shadow-xl">
                 {/* Header */}
                 <div className="flex items-center justify-between border-b border-border px-4 py-3">
-                    <div className="flex items-center gap-2">
-                        <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-primary/12 text-primary">
-                            <Camera className="h-4 w-4" />
+                    <div className="flex items-center gap-2.5">
+                        <div className="flex h-9 w-9 items-center justify-center rounded-[14px] bg-primary/12 text-primary">
+                            <Camera className="h-4 w-4" aria-hidden="true" />
                         </div>
                         <div>
-                            <h3 className="text-sm font-bold text-foreground">
+                            <h3
+                                id="barcode-camera-modal-title"
+                                className="text-sm font-bold text-foreground"
+                            >
                                 {title ??
                                     (mode === 'continuous'
                                         ? 'Scan Kamera Beruntun (1D)'
@@ -312,9 +332,10 @@ export function BarcodeCameraModal({
                     <button
                         type="button"
                         onClick={onClose}
-                        className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-surface-subtle text-muted-foreground hover:text-foreground"
+                        aria-label="Tutup pemindai kamera"
+                        className="flex h-11 w-11 items-center justify-center rounded-full border border-border bg-surface-subtle text-muted-foreground hover:text-foreground"
                     >
-                        <X className="h-4 w-4" />
+                        <X className="h-4 w-4" aria-hidden="true" />
                     </button>
                 </div>
 
@@ -322,13 +343,15 @@ export function BarcodeCameraModal({
                 <div className="relative aspect-4/3 w-full bg-black">
                     {cameraError ? (
                         <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-white">
-                            <Camera className="h-8 w-8 text-rose-400" />
+                            <Camera className="h-8 w-8 text-rose-400" aria-hidden="true" />
                             <p className="text-xs leading-relaxed text-white/90">{cameraError}</p>
                         </div>
                     ) : (
                         <>
                             <video
                                 ref={videoRef}
+                                width={640}
+                                height={480}
                                 playsInline
                                 muted
                                 autoPlay
@@ -338,9 +361,9 @@ export function BarcodeCameraModal({
                             <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-6">
                                 <div
                                     className={cn(
-                                        'relative h-28 w-full max-w-xs rounded-2xl border-2 transition-all duration-200',
+                                        'relative h-28 w-full max-w-xs rounded-2xl border-2 transition-colors duration-200',
                                         flashHit
-                                            ? 'scale-102 border-emerald-400 bg-emerald-400/15 shadow-[0_0_24px_rgba(52,211,153,0.65)]'
+                                            ? 'border-emerald-400 bg-emerald-400/15'
                                             : 'border-white/80 bg-black/15',
                                     )}
                                 >
@@ -359,15 +382,16 @@ export function BarcodeCameraModal({
                                     <button
                                         type="button"
                                         onClick={() => void toggleTorch()}
+                                        aria-label={torchOn ? 'Matikan senter kamera' : 'Nyalakan senter kamera'}
                                         title="Senter Kamera"
                                         className={cn(
-                                            'flex h-9 w-9 items-center justify-center rounded-full border text-white backdrop-blur-md',
+                                            'flex h-11 w-11 items-center justify-center rounded-full border text-white backdrop-blur-md',
                                             torchOn
                                                 ? 'border-amber-400 bg-amber-500/80'
                                                 : 'border-white/25 bg-black/50',
                                         )}
                                     >
-                                        <Flashlight className="h-4 w-4" />
+                                        <Flashlight className="h-4 w-4" aria-hidden="true" />
                                     </button>
                                 )}
                                 <button
@@ -377,15 +401,16 @@ export function BarcodeCameraModal({
                                             prev === 'environment' ? 'user' : 'environment',
                                         )
                                     }
+                                    aria-label="Ganti kamera depan atau belakang"
                                     title="Ganti Kamera Depan/Belakang"
-                                    className="flex h-9 w-9 items-center justify-center rounded-full border border-white/25 bg-black/50 text-white backdrop-blur-md"
+                                    className="flex h-11 w-11 items-center justify-center rounded-full border border-white/25 bg-black/50 text-white backdrop-blur-md"
                                 >
-                                    <RefreshCw className="h-4 w-4" />
+                                    <RefreshCw className="h-4 w-4" aria-hidden="true" />
                                 </button>
                             </div>
 
                             {mode === 'continuous' && scanCount > 0 && (
-                                <div className="absolute top-3 left-3 rounded-full bg-emerald-600/90 px-3 py-1 text-[11px] font-bold text-white backdrop-blur-md">
+                                <div className="absolute top-3 left-3 rounded-full bg-emerald-600/90 px-3 py-1 text-[11px] font-bold text-white">
                                     {scanCount}x Terbaca
                                 </div>
                             )}
@@ -396,8 +421,11 @@ export function BarcodeCameraModal({
                 {/* Footer Status */}
                 <div className="space-y-3 p-4">
                     {lastCode ? (
-                        <div className="flex items-center gap-2.5 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5">
-                            <CheckCircle2 className="h-4.5 w-4.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                        <div className="flex items-center gap-2.5 rounded-[14px] border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5">
+                            <CheckCircle2
+                                className="h-4.5 w-4.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+                                aria-hidden="true"
+                            />
                             <div className="min-w-0 flex-1">
                                 <div className="font-mono text-xs font-bold text-foreground">
                                     {lastCode}
@@ -416,7 +444,7 @@ export function BarcodeCameraModal({
                     <button
                         type="button"
                         onClick={onClose}
-                        className="h-10 w-full rounded-full bg-primary px-4 text-xs font-bold text-primary-foreground shadow-sm hover:opacity-95"
+                        className="h-11 w-full rounded-full bg-primary px-4 text-xs font-bold text-primary-foreground shadow-xs hover:opacity-95"
                     >
                         {mode === 'continuous' ? 'Selesai Scan' : 'Tutup Kamera'}
                     </button>

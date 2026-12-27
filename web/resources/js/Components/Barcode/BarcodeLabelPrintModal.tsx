@@ -103,6 +103,18 @@ export function BarcodeLabelPrintModal({
         }
     }, [open, target?.barcode]);
 
+    useEffect(() => {
+        if (!open) return;
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                onClose();
+            }
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [open, onClose]);
+
     const encoded = useMemo(() => {
         if (!target) return null;
         return encodeBarcodeBitPattern(target.barcode);
@@ -291,15 +303,23 @@ ${pageCss}
     };
 
     return (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-2 backdrop-blur-xs sm:items-center sm:p-4">
-            <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-3xl border border-border bg-surface p-5 shadow-2xl">
+        <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="barcode-label-print-title"
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-2 backdrop-blur-xs sm:items-center sm:p-4"
+        >
+            <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-[22px] border border-border bg-card p-5 shadow-xl">
                 <div className="mb-4 flex items-start justify-between gap-3">
                     <div className="flex items-center gap-2.5">
-                        <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-primary/12 text-primary">
-                            <Tag className="h-5 w-5" />
+                        <div className="flex h-10 w-10 items-center justify-center rounded-[14px] bg-primary/12 text-primary">
+                            <Tag className="h-5 w-5" aria-hidden="true" />
                         </div>
                         <div>
-                            <h3 className="text-base font-bold text-foreground">
+                            <h3
+                                id="barcode-label-print-title"
+                                className="text-base font-bold text-foreground"
+                            >
                                 Cetak Label Barcode
                             </h3>
                             <p className="text-xs text-muted-foreground">
@@ -310,9 +330,10 @@ ${pageCss}
                     <button
                         type="button"
                         onClick={onClose}
-                        className="flex h-8 w-8 items-center justify-center rounded-full border border-border text-muted-foreground hover:text-foreground"
+                        aria-label="Tutup dialog cetak label"
+                        className="flex h-11 w-11 items-center justify-center rounded-full border border-border text-muted-foreground hover:text-foreground"
                     >
-                        <X className="h-4 w-4" />
+                        <X className="h-4 w-4" aria-hidden="true" />
                     </button>
                 </div>
 

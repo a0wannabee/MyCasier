@@ -802,17 +802,25 @@ export default function PosIndex({
                             setScannerMuted(next);
                             setScannerMutedState(next);
                         }}
+                        aria-label={
+                            scannerMuted
+                                ? 'Nyalakan bunyi beep scanner'
+                                : 'Bisukan bunyi beep scanner'
+                        }
                         title={
                             scannerMuted
                                 ? 'Bunyi beep scanner dimatikan (klik untuk nyalakan)'
                                 : 'Bunyi beep scanner aktif (klik untuk bisukan)'
                         }
-                        className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-border bg-card text-muted-foreground hover:bg-surface-subtle hover:text-foreground"
+                        className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-border bg-card text-muted-foreground hover:bg-surface-subtle hover:text-foreground"
                     >
                         {scannerMuted ? (
-                            <VolumeX className="h-4 w-4 text-rose-500" />
+                            <VolumeX className="h-4 w-4 text-rose-500" aria-hidden="true" />
                         ) : (
-                            <Volume2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                            <Volume2
+                                className="h-4 w-4 text-emerald-600 dark:text-emerald-400"
+                                aria-hidden="true"
+                            />
                         )}
                     </button>
 
@@ -893,9 +901,10 @@ export default function PosIndex({
                                         <button
                                             type="button"
                                             onClick={() => setSearchQuery('')}
-                                            className="flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground hover:bg-card"
+                                            aria-label="Kosongkan pencarian"
+                                            className="flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground hover:bg-card"
                                         >
-                                            <X className="h-3.5 w-3.5" />
+                                            <X className="h-3.5 w-3.5" aria-hidden="true" />
                                         </button>
                                     )}
                                     <span

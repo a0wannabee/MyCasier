@@ -106,6 +106,18 @@ export function UnknownBarcodeModal({
         }
     }, [open, scannedBarcode, canManageProducts, categories, units]);
 
+    useEffect(() => {
+        if (!open) return;
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                onClose();
+            }
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [open, onClose]);
+
     const inspection = useMemo(
         () => inspectBarcode(scannedBarcode),
         [scannedBarcode],
@@ -322,16 +334,24 @@ export function UnknownBarcodeModal({
     };
 
     return (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-2 backdrop-blur-xs sm:items-center sm:p-4">
-            <div className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-border bg-surface shadow-2xl">
+        <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="unknown-barcode-modal-title"
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-2 backdrop-blur-xs sm:items-center sm:p-4"
+        >
+            <div className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-[22px] border border-border bg-card shadow-xl">
                 {/* Header */}
                 <div className="flex items-start justify-between gap-3 border-b border-border px-5 py-4">
                     <div className="flex items-center gap-3">
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-amber-500/15 text-amber-600 dark:text-amber-400">
-                            <Barcode className="h-5 w-5" />
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[14px] bg-amber-500/15 text-amber-600 dark:text-amber-400">
+                            <Barcode className="h-5 w-5" aria-hidden="true" />
                         </div>
                         <div>
-                            <h3 className="text-base font-bold text-foreground">
+                            <h3
+                                id="unknown-barcode-modal-title"
+                                className="text-base font-bold text-foreground"
+                            >
                                 {inactiveHit
                                     ? 'Barcode Milik Produk Nonaktif'
                                     : 'Barcode Belum Terdaftar'}
@@ -342,7 +362,7 @@ export function UnknownBarcodeModal({
                                 </span>
                                 <span className="text-[11px] uppercase text-muted-foreground">
                                     {inspection.format}
-                                    {inspection.wasUpca ? ' (UPC-A → EAN-13)' : ''}
+                                    {inspection.wasUpca ? ' (UPC-A ke EAN-13)' : ''}
                                 </span>
                             </div>
                         </div>
@@ -350,9 +370,10 @@ export function UnknownBarcodeModal({
                     <button
                         type="button"
                         onClick={onClose}
-                        className="flex h-8 w-8 items-center justify-center rounded-full border border-border text-muted-foreground hover:text-foreground"
+                        aria-label="Tutup dialog barcode"
+                        className="flex h-11 w-11 items-center justify-center rounded-full border border-border text-muted-foreground hover:text-foreground"
                     >
-                        <X className="h-4 w-4" />
+                        <X className="h-4 w-4" aria-hidden="true" />
                     </button>
                 </div>
 
@@ -385,7 +406,7 @@ export function UnknownBarcodeModal({
                                 type="button"
                                 disabled={submitting}
                                 onClick={() => void handleReactivateInactive()}
-                                className="flex h-10 w-full items-center justify-center gap-2 rounded-full bg-emerald-600 px-4 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-50"
+                                className="flex h-11 w-full items-center justify-center gap-2 rounded-full bg-emerald-600 px-4 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-50"
                             >
                                 <Power className="h-3.5 w-3.5" />
                                 <span>
@@ -579,16 +600,16 @@ export function UnknownBarcodeModal({
                                 <button
                                     type="button"
                                     onClick={onClose}
-                                    className="h-10 rounded-full border border-border px-4 text-xs font-semibold text-muted-foreground hover:text-foreground"
+                                    className="h-11 rounded-full border border-border px-4 text-xs font-semibold text-muted-foreground hover:text-foreground"
                                 >
                                     Batal
                                 </button>
                                 <button
                                     type="submit"
                                     disabled={!selectedUnitId || submitting}
-                                    className="inline-flex h-10 items-center gap-1.5 rounded-full bg-primary px-5 text-xs font-bold text-primary-foreground shadow-sm hover:opacity-95 disabled:opacity-45"
+                                    className="inline-flex h-11 items-center gap-1.5 rounded-full bg-primary px-5 text-xs font-bold text-primary-foreground shadow-xs hover:opacity-95 disabled:opacity-45"
                                 >
-                                    <Check className="h-3.5 w-3.5" />
+                                    <Check className="h-3.5 w-3.5" aria-hidden="true" />
                                     <span>
                                         {submitting
                                             ? 'Menyimpan...'
@@ -730,7 +751,7 @@ export function UnknownBarcodeModal({
 
                             <div>
                                 <label className="mb-1 block text-xs font-semibold text-foreground">
-                                    Harga Jual Eceran Awal (Rp — bisa dikonfirmasi ulang di baris nota)
+                                    Harga Jual Eceran Awal (Rp, bisa dikonfirmasi ulang di baris nota)
                                 </label>
                                 <input
                                     type="number"
@@ -739,7 +760,7 @@ export function UnknownBarcodeModal({
                                     value={baseSellPrice}
                                     onChange={(e) => setBaseSellPrice(e.target.value)}
                                     placeholder="0"
-                                    className="h-10 w-full rounded-xl border border-border bg-surface-subtle px-3 font-mono text-xs font-semibold focus:border-primary focus:bg-card focus:outline-none"
+                                    className="h-11 w-full rounded-[14px] border border-border bg-surface-subtle px-3 font-mono text-xs font-semibold focus:border-primary focus:bg-card"
                                 />
                             </div>
 
@@ -747,16 +768,16 @@ export function UnknownBarcodeModal({
                                 <button
                                     type="button"
                                     onClick={onClose}
-                                    className="h-10 rounded-full border border-border px-4 text-xs font-semibold text-muted-foreground hover:text-foreground"
+                                    className="h-11 rounded-full border border-border px-4 text-xs font-semibold text-muted-foreground hover:text-foreground"
                                 >
                                     Batal
                                 </button>
                                 <button
                                     type="submit"
                                     disabled={!newName.trim() || submitting}
-                                    className="inline-flex h-10 items-center gap-1.5 rounded-full bg-primary px-5 text-xs font-bold text-primary-foreground shadow-sm hover:opacity-95 disabled:opacity-45"
+                                    className="inline-flex h-11 items-center gap-1.5 rounded-full bg-primary px-5 text-xs font-bold text-primary-foreground shadow-xs hover:opacity-95 disabled:opacity-45"
                                 >
-                                    <PackagePlus className="h-3.5 w-3.5" />
+                                    <PackagePlus className="h-3.5 w-3.5" aria-hidden="true" />
                                     <span>
                                         {submitting
                                             ? 'Membuat...'
