@@ -1,8 +1,17 @@
+import { BarcodeCameraModal } from '@/Components/Barcode/BarcodeCameraModal';
+import {
+    BarcodeLabelPrintModal,
+    type BarcodeLabelTarget,
+} from '@/Components/Barcode/BarcodeLabelPrintModal';
 import { BentoCard } from '@/Components/ui/BentoCard';
+import { useBarcodeScanner } from '@/hooks/useBarcodeScanner';
 import { AppShell } from '@/Layouts/AppShell';
-import { cn, formatCost, formatQty, formatRupiah } from '@/lib/utils';
+import { inspectBarcode, normalizeBarcode } from '@/lib/barcode';
+import { playScanSuccessBeep } from '@/lib/scannerSound';
+import { cn, csrfFetch, formatCost, formatQty, formatRupiah } from '@/lib/utils';
 import type {
     CategoryItem,
+    InactiveBarcodeItem,
     ProductItem,
     ProductUnitItem,
     SharedPageProps,
@@ -11,24 +20,28 @@ import type {
 } from '@/types';
 import { Head, router, useForm, usePage } from '@inertiajs/react';
 import {
-    Barcode,
+    AlertTriangle,
     Box,
+    Camera,
     Download,
     Edit3,
     Layers,
     Pin,
     Plus,
+    Printer,
     Scale,
     Search,
+    Sparkles,
     Tag,
     Trash2,
     Truck,
     X,
 } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 
 interface ProductsIndexProps {
     products: ProductItem[];
+    inactiveBarcodes?: InactiveBarcodeItem[];
     categories: CategoryItem[];
     units: UnitItem[];
     suppliers: SupplierItem[];
@@ -43,12 +56,13 @@ type CatalogTab = 'products' | 'categories' | 'units' | 'suppliers';
 
 export default function ProductsIndex({
     products,
+    inactiveBarcodes = [],
     categories,
     units,
     suppliers,
     filters,
 }: ProductsIndexProps) {
-    const { auth } = usePage<SharedPageProps>().props;
+    const { auth, store } = usePage<SharedPageProps>().props;
     const canViewCost = Boolean(auth.user?.canViewCost);
 
     const [activeTab, setActiveTab] = useState<CatalogTab>('products');
@@ -61,6 +75,10 @@ export default function ProductsIndex({
     // Product Modal State
     const [productModalOpen, setProductModalOpen] = useState(false);
     const [editingProduct, setEditingProduct] = useState<ProductItem | null>(null);
+    const [cameraUnitRowIndex, setCameraUnitRowIndex] = useState<number | null>(null);
+    const [generatingUnitRowIndex, setGeneratingUnitRowIndex] = useState<number | null>(null);
+    const [barcodeGenError, setBarcodeGenError] = useState<string | null>(null);
+    const [labelPrintTarget, setLabelPrintTarget] = useState<BarcodeLabelTarget | null>(null);
 
     const defaultUnitId = units[0]?.id ?? 1;
 
@@ -74,6 +92,7 @@ export default function ProductsIndex({
         is_pinned_pos: boolean;
         allow_negative_stock: boolean;
         is_active: boolean;
+        release_inactive_barcodes: boolean;
         units: ProductUnitItem[];
     }>({
         sku: '',
@@ -85,6 +104,7 @@ export default function ProductsIndex({
         is_pinned_pos: false,
         allow_negative_stock: false,
         is_active: true,
+        release_inactive_barcodes: false,
         units: [
             {
                 unit_id: defaultUnitId,
@@ -124,6 +144,7 @@ export default function ProductsIndex({
 
     const openCreateProduct = () => {
         setEditingProduct(null);
+        setBarcodeGenError(null);
         productForm.clearErrors();
         productForm.setData({
             sku: '',
@@ -135,6 +156,7 @@ export default function ProductsIndex({
             is_pinned_pos: false,
             allow_negative_stock: false,
             is_active: true,
+            release_inactive_barcodes: false,
             units: [
                 {
                     unit_id: defaultUnitId,
@@ -151,6 +173,7 @@ export default function ProductsIndex({
 
     const openEditProduct = (product: ProductItem) => {
         setEditingProduct(product);
+        setBarcodeGenError(null);
         productForm.clearErrors();
         productForm.setData({
             sku: product.sku,
@@ -165,6 +188,7 @@ export default function ProductsIndex({
             is_pinned_pos: product.is_pinned_pos,
             allow_negative_stock: product.allow_negative_stock,
             is_active: product.is_active,
+            release_inactive_barcodes: false,
             units: product.units.map((u) => ({
                 id: u.id,
                 unit_id: u.unit_id,
@@ -273,6 +297,110 @@ export default function ProductsIndex({
     };
 
     const baseUnitObj = units.find((u) => u.id === productForm.data.base_unit_id);
+
+    // Real-time barcode ownership map across store (active + inactive products)
+    const storeBarcodeOwners = useMemo(() => {
+        const map = new Map<
+            string,
+            {
+                productId: number;
+                productName: string;
+                unitName: string;
+                isInactive: boolean;
+            }
+        >();
+        for (const p of products) {
+            for (const u of p.units) {
+                const norm = normalizeBarcode(u.barcode);
+                if (norm) {
+                    map.set(norm, {
+                        productId: p.id,
+                        productName: p.name,
+                        unitName: u.unit_name ?? u.unit_code ?? 'Satuan',
+                        isInactive: !p.is_active,
+                    });
+                }
+            }
+        }
+        for (const ib of inactiveBarcodes) {
+            const norm = normalizeBarcode(ib.barcode);
+            if (norm && !map.has(norm)) {
+                map.set(norm, {
+                    productId: ib.product_id,
+                    productName: ib.product_name,
+                    unitName: ib.unit_name || ib.unit_code,
+                    isInactive: true,
+                });
+            }
+        }
+        return map;
+    }, [products, inactiveBarcodes]);
+
+    useBarcodeScanner({
+        enabled:
+            activeTab === 'products' &&
+            !productModalOpen &&
+            cameraUnitRowIndex === null &&
+            labelPrintTarget === null,
+        onScan: (normalizedCode) => {
+            playScanSuccessBeep();
+            setSearchText(normalizedCode);
+            applyFilters({ search: normalizedCode });
+        },
+    });
+
+    const handleGenerateInternalBarcode = async (rowIndex: number) => {
+        const row = productForm.data.units[rowIndex];
+        if (!row || generatingUnitRowIndex !== null) return;
+
+        const unitObj = units.find((u) => u.id === row.unit_id);
+        if (unitObj?.allow_decimal) {
+            setBarcodeGenError(
+                `Satuan "${unitObj.name}" (${unitObj.code}) adalah barang curah/desimal dan tidak boleh memakai barcode internal.`,
+            );
+            return;
+        }
+
+        setBarcodeGenError(null);
+        setGeneratingUnitRowIndex(rowIndex);
+        try {
+            const excludeBarcodes = productForm.data.units
+                .map((u) => u.barcode)
+                .filter((b): b is string => Boolean(b && b.trim()));
+
+            const res = await csrfFetch('/products/generate-internal-barcode', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    unit_id: row.unit_id,
+                    exclude_barcodes: excludeBarcodes,
+                }),
+            });
+
+            const json = (await res.json()) as {
+                barcode?: string;
+                message?: string;
+                errors?: Record<string, string[]>;
+            };
+
+            if (!res.ok || !json.barcode) {
+                const firstErr = json.errors
+                    ? Object.values(json.errors)[0]?.[0]
+                    : null;
+                setBarcodeGenError(
+                    firstErr ?? json.message ?? 'Gagal membuat barcode internal.',
+                );
+                return;
+            }
+
+            updateUnitRow(rowIndex, { barcode: json.barcode });
+            playScanSuccessBeep();
+        } catch {
+            setBarcodeGenError('Koneksi gagal saat membuat barcode internal.');
+        } finally {
+            setGeneratingUnitRowIndex(null);
+        }
+    };
 
     return (
         <AppShell>
@@ -509,10 +637,31 @@ export default function ProductsIndex({
                                                                     )}
                                                                 </span>
                                                                 {u.barcode && (
-                                                                    <Barcode
-                                                                        className="h-3 w-3 text-muted-foreground"
-                                                                        aria-label={`Barcode ${u.barcode}`}
-                                                                    />
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() =>
+                                                                            setLabelPrintTarget({
+                                                                                productName:
+                                                                                    product.name,
+                                                                                sku: product.sku,
+                                                                                unitCode:
+                                                                                    u.unit_code ??
+                                                                                    'pcs',
+                                                                                barcode: u.barcode!,
+                                                                                sellPrice: Number(
+                                                                                    u.sell_price,
+                                                                                ),
+                                                                                storeName:
+                                                                                    store?.name ??
+                                                                                    null,
+                                                                            })
+                                                                        }
+                                                                        title={`Cetak label barcode ${u.barcode}`}
+                                                                        className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-1.5 py-0.5 font-mono text-[10px] font-bold text-primary hover:bg-primary/20"
+                                                                    >
+                                                                        <Printer className="h-2.5 w-2.5" />
+                                                                        <span>Label</span>
+                                                                    </button>
                                                                 )}
                                                             </span>
                                                         ))}
@@ -609,13 +758,35 @@ export default function ProductsIndex({
                                         {product.units.map((u) => (
                                             <span
                                                 key={u.unit_id}
-                                                className="rounded-full border border-border bg-surface-subtle px-2.5 py-1 text-xs tabular-nums"
+                                                className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface-subtle px-2.5 py-1 text-xs tabular-nums"
                                             >
-                                                {u.unit_code}
-                                                {!u.is_base && ` (${Number(u.conversion_factor)})`}:{' '}
-                                                <strong>
-                                                    {formatRupiah(Number(u.sell_price))}
-                                                </strong>
+                                                <span>
+                                                    {u.unit_code}
+                                                    {!u.is_base &&
+                                                        ` (${Number(u.conversion_factor)})`}
+                                                    :{' '}
+                                                    <strong>
+                                                        {formatRupiah(Number(u.sell_price))}
+                                                    </strong>
+                                                </span>
+                                                {u.barcode && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                            setLabelPrintTarget({
+                                                                productName: product.name,
+                                                                sku: product.sku,
+                                                                unitCode: u.unit_code ?? 'pcs',
+                                                                barcode: u.barcode!,
+                                                                sellPrice: Number(u.sell_price),
+                                                                storeName: store?.name ?? null,
+                                                            })
+                                                        }
+                                                        className="rounded-full bg-primary/12 px-1.5 py-0.5 text-[10px] font-bold text-primary"
+                                                    >
+                                                        Label
+                                                    </button>
+                                                )}
                                             </span>
                                         ))}
                                     </div>
@@ -1157,104 +1328,284 @@ export default function ProductsIndex({
                                 </div>
 
                                 <div className="space-y-3">
-                                    {productForm.data.units.map((row, idx) => (
-                                        <div
-                                            key={idx}
-                                            className="grid grid-cols-1 gap-2.5 rounded-2xl border border-border bg-card p-3 sm:grid-cols-12 sm:items-end"
-                                        >
-                                            <div className="sm:col-span-3">
-                                                <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
-                                                    Satuan {row.is_base ? '(Dasar)' : '(Kemasan)'}
-                                                </label>
-                                                <select
-                                                    disabled={row.is_base}
-                                                    value={row.unit_id}
-                                                    onChange={(e) =>
-                                                        updateUnitRow(idx, {
-                                                            unit_id: Number(e.target.value),
-                                                        })
-                                                    }
-                                                    className="h-10 w-full rounded-xl border border-border bg-surface-subtle px-2.5 text-xs font-medium disabled:opacity-70"
-                                                >
-                                                    {units.map((u) => (
-                                                        <option key={u.id} value={u.id}>
-                                                            {u.code} ({u.name})
-                                                        </option>
-                                                    ))}
-                                                </select>
-                                            </div>
+                                    {barcodeGenError && (
+                                        <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-700 dark:text-rose-300">
+                                            {barcodeGenError}
+                                        </div>
+                                    )}
 
-                                            <div className="sm:col-span-2">
-                                                <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
-                                                    Isi ({baseUnitObj?.code ?? 'dasar'})
-                                                </label>
-                                                <input
-                                                    type="number"
-                                                    step="any"
-                                                    min="0.0001"
-                                                    disabled={row.is_base}
-                                                    required
-                                                    value={row.conversion_factor}
-                                                    onChange={(e) =>
-                                                        updateUnitRow(idx, {
-                                                            conversion_factor: e.target.value,
-                                                        })
-                                                    }
-                                                    className="h-10 w-full rounded-xl border border-border bg-surface-subtle px-2.5 text-xs font-semibold tabular-nums disabled:opacity-60"
-                                                />
-                                            </div>
+                                    {productForm.data.units.map((row, idx) => {
+                                        const rowUnitObj = units.find((u) => u.id === row.unit_id);
+                                        const isDecimalUnit = Boolean(rowUnitObj?.allow_decimal);
+                                        const inspection = inspectBarcode(row.barcode);
+                                        const normCode = inspection.normalized;
 
-                                            <div className="sm:col-span-3">
-                                                <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
-                                                    Harga Jual (Rp)
-                                                </label>
-                                                <input
-                                                    type="number"
-                                                    step="any"
-                                                    min="0"
-                                                    required
-                                                    value={row.sell_price}
-                                                    onChange={(e) =>
-                                                        updateUnitRow(idx, {
-                                                            sell_price: e.target.value,
-                                                        })
-                                                    }
-                                                    placeholder="3500"
-                                                    className="h-10 w-full rounded-xl border border-border bg-surface-subtle px-2.5 text-xs font-semibold tabular-nums"
-                                                />
-                                            </div>
+                                        const duplicateInForm =
+                                            normCode !== null &&
+                                            productForm.data.units.some(
+                                                (other, oIdx) =>
+                                                    oIdx !== idx &&
+                                                    normalizeBarcode(other.barcode) === normCode,
+                                            );
 
-                                            <div className="sm:col-span-3">
-                                                <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
-                                                    Barcode (Opsional)
-                                                </label>
-                                                <input
-                                                    type="text"
-                                                    value={row.barcode ?? ''}
-                                                    onChange={(e) =>
-                                                        updateUnitRow(idx, {
-                                                            barcode: e.target.value,
-                                                        })
-                                                    }
-                                                    placeholder="Scan barcode..."
-                                                    className="h-10 w-full rounded-xl border border-border bg-surface-subtle px-2.5 font-mono text-xs"
-                                                />
-                                            </div>
+                                        const existingOwner = normCode
+                                            ? storeBarcodeOwners.get(normCode)
+                                            : undefined;
+                                        const conflictOtherProduct =
+                                            existingOwner &&
+                                            existingOwner.productId !== (editingProduct?.id ?? -1)
+                                                ? existingOwner
+                                                : null;
 
-                                            <div className="flex items-center justify-end gap-1 sm:col-span-1">
-                                                {!row.is_base && (
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => removeUnitRow(idx)}
-                                                        aria-label="Hapus baris satuan"
-                                                        className="flex h-10 w-10 items-center justify-center rounded-xl text-muted-foreground hover:bg-rose-500/10 hover:text-rose-600"
-                                                    >
-                                                        <Trash2 className="h-4 w-4" />
-                                                    </button>
+                                        return (
+                                            <div
+                                                key={idx}
+                                                className="space-y-2 rounded-2xl border border-border bg-card p-3"
+                                            >
+                                                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12 sm:items-end">
+                                                    <div className="sm:col-span-3">
+                                                        <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
+                                                            Satuan {row.is_base ? '(Dasar)' : '(Kemasan)'}
+                                                        </label>
+                                                        <select
+                                                            disabled={row.is_base}
+                                                            value={row.unit_id}
+                                                            onChange={(e) =>
+                                                                updateUnitRow(idx, {
+                                                                    unit_id: Number(e.target.value),
+                                                                })
+                                                            }
+                                                            className="h-10 w-full rounded-xl border border-border bg-surface-subtle px-2.5 text-xs font-medium disabled:opacity-70"
+                                                        >
+                                                            {units.map((u) => (
+                                                                <option key={u.id} value={u.id}>
+                                                                    {u.code} ({u.name})
+                                                                </option>
+                                                            ))}
+                                                        </select>
+                                                    </div>
+
+                                                    <div className="sm:col-span-2">
+                                                        <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
+                                                            Isi ({baseUnitObj?.code ?? 'dasar'})
+                                                        </label>
+                                                        <input
+                                                            type="number"
+                                                            step="any"
+                                                            min="0.0001"
+                                                            disabled={row.is_base}
+                                                            required
+                                                            value={row.conversion_factor}
+                                                            onChange={(e) =>
+                                                                updateUnitRow(idx, {
+                                                                    conversion_factor: e.target.value,
+                                                                })
+                                                            }
+                                                            className="h-10 w-full rounded-xl border border-border bg-surface-subtle px-2.5 text-xs font-semibold tabular-nums disabled:opacity-60"
+                                                        />
+                                                    </div>
+
+                                                    <div className="sm:col-span-2">
+                                                        <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
+                                                            Harga Jual (Rp)
+                                                        </label>
+                                                        <input
+                                                            type="number"
+                                                            step="any"
+                                                            min="0"
+                                                            required
+                                                            value={row.sell_price}
+                                                            onChange={(e) =>
+                                                                updateUnitRow(idx, {
+                                                                    sell_price: e.target.value,
+                                                                })
+                                                            }
+                                                            placeholder="3500"
+                                                            className="h-10 w-full rounded-xl border border-border bg-surface-subtle px-2.5 text-xs font-semibold tabular-nums"
+                                                        />
+                                                    </div>
+
+                                                    <div className="sm:col-span-4">
+                                                        <label className="mb-1 block text-[11px] font-medium text-muted-foreground">
+                                                            Barcode (Scan / Kamera / Buat Internal)
+                                                        </label>
+                                                        <div className="flex items-center gap-1.5">
+                                                            <input
+                                                                type="text"
+                                                                value={row.barcode ?? ''}
+                                                                onChange={(e) =>
+                                                                    updateUnitRow(idx, {
+                                                                        barcode: e.target.value,
+                                                                    })
+                                                                }
+                                                                onKeyDown={(e) => {
+                                                                    if (e.key === 'Enter') {
+                                                                        // Prevent USB barcode scanner's Enter key from submitting incomplete form
+                                                                        e.preventDefault();
+                                                                        const norm = normalizeBarcode(
+                                                                            row.barcode,
+                                                                        );
+                                                                        if (norm) {
+                                                                            updateUnitRow(idx, {
+                                                                                barcode: norm,
+                                                                            });
+                                                                            playScanSuccessBeep();
+                                                                        }
+                                                                    }
+                                                                }}
+                                                                onBlur={() => {
+                                                                    const norm = normalizeBarcode(
+                                                                        row.barcode,
+                                                                    );
+                                                                    if (norm !== (row.barcode || null)) {
+                                                                        updateUnitRow(idx, {
+                                                                            barcode: norm ?? '',
+                                                                        });
+                                                                    }
+                                                                }}
+                                                                placeholder="Scan / ketik..."
+                                                                className={cn(
+                                                                    'h-10 min-w-0 flex-1 rounded-xl border bg-surface-subtle px-2.5 font-mono text-xs',
+                                                                    duplicateInForm ||
+                                                                        (conflictOtherProduct &&
+                                                                            !conflictOtherProduct.isInactive)
+                                                                        ? 'border-rose-500 focus:border-rose-500'
+                                                                        : 'border-border focus:border-primary',
+                                                                )}
+                                                            />
+
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setCameraUnitRowIndex(idx)}
+                                                                title="Scan barcode kemasan ini pakai kamera"
+                                                                className="flex h-10 w-9 shrink-0 items-center justify-center rounded-xl border border-border bg-surface-subtle text-muted-foreground hover:border-primary/40 hover:text-primary"
+                                                            >
+                                                                <Camera className="h-3.5 w-3.5" />
+                                                            </button>
+
+                                                            <button
+                                                                type="button"
+                                                                disabled={
+                                                                    isDecimalUnit ||
+                                                                    generatingUnitRowIndex !== null
+                                                                }
+                                                                onClick={() =>
+                                                                    void handleGenerateInternalBarcode(idx)
+                                                                }
+                                                                title={
+                                                                    isDecimalUnit
+                                                                        ? 'Tidak tersedia untuk satuan curah/desimal (Kg/Ons/Liter)'
+                                                                        : 'Buat barcode internal toko otomatis (EAN-13 awalan 20)'
+                                                                }
+                                                                className="inline-flex h-10 shrink-0 items-center gap-1 rounded-xl border border-primary/35 bg-primary/10 px-2.5 text-[11px] font-bold text-primary hover:bg-primary/18 disabled:cursor-not-allowed disabled:opacity-40"
+                                                            >
+                                                                <Sparkles className="h-3 w-3" />
+                                                                <span>Buat</span>
+                                                            </button>
+
+                                                            {normCode && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() =>
+                                                                        setLabelPrintTarget({
+                                                                            productName:
+                                                                                productForm.data.name ||
+                                                                                'Produk Baru',
+                                                                            sku: productForm.data.sku,
+                                                                            unitCode:
+                                                                                rowUnitObj?.code ?? 'pcs',
+                                                                            barcode: normCode,
+                                                                            sellPrice:
+                                                                                Number(row.sell_price) ||
+                                                                                0,
+                                                                            storeName:
+                                                                                store?.name ?? null,
+                                                                        })
+                                                                    }
+                                                                    title="Cetak label barcode satuan ini"
+                                                                    className="flex h-10 w-9 shrink-0 items-center justify-center rounded-xl border border-border bg-surface-subtle text-foreground hover:border-primary/40 hover:text-primary"
+                                                                >
+                                                                    <Printer className="h-3.5 w-3.5" />
+                                                                </button>
+                                                            )}
+                                                        </div>
+                                                    </div>
+
+                                                    <div className="flex items-center justify-end gap-1 sm:col-span-1">
+                                                        {!row.is_base && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => removeUnitRow(idx)}
+                                                                aria-label="Hapus baris satuan"
+                                                                className="flex h-10 w-10 items-center justify-center rounded-xl text-muted-foreground hover:bg-rose-500/10 hover:text-rose-600"
+                                                            >
+                                                                <Trash2 className="h-4 w-4" />
+                                                            </button>
+                                                        )}
+                                                    </div>
+                                                </div>
+
+                                                {/* Real-Time Barcode Validation Feedback */}
+                                                {isDecimalUnit && !normCode && (
+                                                    <p className="text-[11px] text-muted-foreground">
+                                                        Satuan curah/desimal ({rowUnitObj?.code}): input manual saat transaksi di kasir (barcode internal dinonaktifkan).
+                                                    </p>
+                                                )}
+
+                                                {duplicateInForm && (
+                                                    <p className="text-[11px] font-semibold text-rose-600">
+                                                        Barcode "{normCode}" duplikat dengan satuan lain di produk ini.
+                                                    </p>
+                                                )}
+
+                                                {conflictOtherProduct &&
+                                                    !conflictOtherProduct.isInactive && (
+                                                        <p className="text-[11px] font-semibold text-rose-600">
+                                                            Barcode ini sudah dipakai oleh{' '}
+                                                            {conflictOtherProduct.productName} (
+                                                            {conflictOtherProduct.unitName}).
+                                                        </p>
+                                                    )}
+
+                                                {conflictOtherProduct &&
+                                                    conflictOtherProduct.isInactive && (
+                                                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-950 dark:text-amber-200">
+                                                            <span>
+                                                                Masih terikat pada produk nonaktif:{' '}
+                                                                <strong>
+                                                                    {conflictOtherProduct.productName} (
+                                                                    {conflictOtherProduct.unitName})
+                                                                </strong>
+                                                            </span>
+                                                            <label className="inline-flex cursor-pointer items-center gap-1.5 font-bold">
+                                                                <input
+                                                                    type="checkbox"
+                                                                    checked={
+                                                                        productForm.data
+                                                                            .release_inactive_barcodes
+                                                                    }
+                                                                    onChange={(e) =>
+                                                                        productForm.setData(
+                                                                            'release_inactive_barcodes',
+                                                                            e.target.checked,
+                                                                        )
+                                                                    }
+                                                                    className="h-3.5 w-3.5 accent-amber-600"
+                                                                />
+                                                                <span>Pindahkan ke produk ini</span>
+                                                            </label>
+                                                        </div>
+                                                    )}
+
+                                                {inspection.warning && (
+                                                    <p className="flex items-center gap-1 text-[11px] text-amber-700 dark:text-amber-300">
+                                                        <AlertTriangle className="h-3 w-3 shrink-0" />
+                                                        <span>{inspection.warning}</span>
+                                                    </p>
                                                 )}
                                             </div>
-                                        </div>
-                                    ))}
+                                        );
+                                    })}
                                 </div>
 
                                 {Object.keys(productForm.errors).some((k) =>
@@ -1294,6 +1645,28 @@ export default function ProductsIndex({
                     </div>
                 </div>
             )}
+
+            {/* SINGLE-SHOT 1D CAMERA BARCODE SCANNER FOR PRODUCT UNIT FIELD */}
+            <BarcodeCameraModal
+                open={cameraUnitRowIndex !== null}
+                mode="single"
+                title="Scan Barcode Satuan Kemasan"
+                onDetected={(code) => {
+                    if (cameraUnitRowIndex !== null) {
+                        updateUnitRow(cameraUnitRowIndex, { barcode: code });
+                        playScanSuccessBeep();
+                    }
+                    setCameraUnitRowIndex(null);
+                }}
+                onClose={() => setCameraUnitRowIndex(null)}
+            />
+
+            {/* DUAL-PATH BARCODE LABEL PRINTER (ESC/POS GS k + BROWSER SVG STICKER/A4) */}
+            <BarcodeLabelPrintModal
+                open={labelPrintTarget !== null}
+                target={labelPrintTarget}
+                onClose={() => setLabelPrintTarget(null)}
+            />
         </AppShell>
     );
 }

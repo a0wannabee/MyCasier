@@ -1,3 +1,5 @@
+import { BarcodeCameraModal } from '@/Components/Barcode/BarcodeCameraModal';
+import { UnknownBarcodeModal } from '@/Components/Barcode/UnknownBarcodeModal';
 import { PosCartItem } from '@/Components/Pos/PosCartItem';
 import { PosCheckoutSheet } from '@/Components/Pos/PosCheckoutSheet';
 import { QrisFullscreenModal } from '@/Components/Pos/QrisFullscreenModal';
@@ -5,7 +7,15 @@ import { ReceiptPreviewModal } from '@/Components/Pos/ReceiptPreviewModal';
 import { ReturnTransactionModal } from '@/Components/Pos/ReturnTransactionModal';
 import { ShiftModal } from '@/Components/Pos/ShiftModal';
 import { VoidTransactionModal } from '@/Components/Pos/VoidTransactionModal';
+import { useBarcodeScanner } from '@/hooks/useBarcodeScanner';
 import { AppShell } from '@/Layouts/AppShell';
+import { normalizeBarcode } from '@/lib/barcode';
+import {
+    isScannerMuted,
+    playScanErrorBeep,
+    playScanSuccessBeep,
+    setScannerMuted,
+} from '@/lib/scannerSound';
 import {
     subscribePrinter,
     type PrinterConnectionState,
@@ -19,14 +29,17 @@ import type {
     ActiveShiftSummary,
     CategoryItem,
     CustomerItem,
+    InactiveBarcodeItem,
     ProductItem,
     QrisConfig,
     ReceiptConfig,
+    SharedPageProps,
     TransactionReceipt,
 } from '@/types';
-import { Head } from '@inertiajs/react';
+import { Head, usePage } from '@inertiajs/react';
 import {
     Barcode,
+    Camera,
     Clock,
     Delete,
     History,
@@ -41,6 +54,8 @@ import {
     ShoppingCart,
     Trash2,
     UserCheck,
+    Volume2,
+    VolumeX,
     X,
     Zap,
 } from 'lucide-react';
@@ -48,6 +63,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 interface PosPageProps {
     products: ProductItem[];
+    inactiveBarcodes?: InactiveBarcodeItem[];
     categories: CategoryItem[];
     customers: CustomerItem[];
     activeShift: ActiveShiftSummary | null;
@@ -62,6 +78,7 @@ interface PosPageProps {
 
 export default function PosIndex({
     products: initialProducts,
+    inactiveBarcodes: initialInactiveBarcodes = [],
     categories,
     customers: initialCustomers,
     activeShift: initialShift,
@@ -70,7 +87,15 @@ export default function PosIndex({
     receiptConfig,
     qrisConfig,
 }: PosPageProps) {
+    const { auth } = usePage<SharedPageProps>().props;
+    const canManageProducts = Boolean(
+        auth.permissions?.includes('products.manage'),
+    );
+
     const [products, setProducts] = useState<ProductItem[]>(initialProducts);
+    const [inactiveBarcodes, setInactiveBarcodes] = useState<InactiveBarcodeItem[]>(
+        initialInactiveBarcodes,
+    );
     const [customers, setCustomers] = useState<CustomerItem[]>(initialCustomers);
     const [activeShift, setActiveShift] = useState<ActiveShiftSummary | null>(initialShift);
     const [recentTransactions, setRecentTransactions] =
@@ -93,6 +118,13 @@ export default function PosIndex({
     const [returnTarget, setReturnTarget] = useState<TransactionReceipt | null>(null);
     const [toastMsg, setToastMsg] = useState<string | null>(null);
     const [quickPaying, setQuickPaying] = useState(false);
+
+    // Barcode Scanner, Camera, Sound & Unknown Modal states
+    const [cameraScannerOpen, setCameraScannerOpen] = useState(false);
+    const [lastCameraLabel, setLastCameraLabel] = useState<string | null>(null);
+    const [unknownBarcodeTarget, setUnknownBarcodeTarget] = useState<string | null>(null);
+    const [flashingLineKey, setFlashingLineKey] = useState<string | null>(null);
+    const [scannerMuted, setScannerMutedState] = useState<boolean>(() => isScannerMuted());
 
     const [printer, setPrinter] = useState<PrinterConnectionState>({
         connected: false,
@@ -139,6 +171,88 @@ export default function PosIndex({
         }
         return map;
     }, [products]);
+
+    // O(1) Normalized Barcode -> { product, unitId, unitCode } Map
+    const barcodeLookupMap = useMemo(() => {
+        const map = new Map<
+            string,
+            { product: ProductItem; unitId: number; unitCode: string }
+        >();
+        for (const p of products) {
+            for (const u of p.units) {
+                if (!u.barcode || !u.id) continue;
+                const norm = normalizeBarcode(u.barcode);
+                if (norm) {
+                    map.set(norm, {
+                        product: p,
+                        unitId: u.id,
+                        unitCode: u.unit_code ?? 'pcs',
+                    });
+                }
+            }
+        }
+        return map;
+    }, [products]);
+
+    const inactiveBarcodeMap = useMemo(() => {
+        const map = new Map<string, InactiveBarcodeItem>();
+        for (const item of inactiveBarcodes) {
+            const norm = normalizeBarcode(item.barcode);
+            if (norm) {
+                map.set(norm, item);
+            }
+        }
+        return map;
+    }, [inactiveBarcodes]);
+
+    const triggerLineFlash = (productId: number, unitId: number) => {
+        const key = `${productId}:${unitId}`;
+        setFlashingLineKey(key);
+        window.setTimeout(() => {
+            setFlashingLineKey((prev) => (prev === key ? null : prev));
+        }, 700);
+    };
+
+    const handleResolvedBarcodeScan = (rawOrNormalized: string) => {
+        const norm = normalizeBarcode(rawOrNormalized);
+        if (!norm) {
+            return;
+        }
+
+        const hit = barcodeLookupMap.get(norm);
+        if (hit) {
+            addProduct(hit.product, hit.unitId, 1);
+            triggerLineFlash(hit.product.id, hit.unitId);
+            playScanSuccessBeep();
+            const label = `+1 ${hit.product.name} (${hit.unitCode})`;
+            setLastCameraLabel(label);
+            showToast(label);
+            return;
+        }
+
+        // Unknown or deactivated product barcode -> alert & open link/reactivate modal
+        playScanErrorBeep();
+        setCameraScannerOpen(false);
+        setUnknownBarcodeTarget(norm);
+    };
+
+    const anyPosModalOpen =
+        checkoutOpen ||
+        shiftModalOpen ||
+        activeReceipt !== null ||
+        voidTarget !== null ||
+        returnTarget !== null ||
+        recentModalOpen ||
+        qrisDisplayOpen ||
+        cameraScannerOpen ||
+        unknownBarcodeTarget !== null;
+
+    useBarcodeScanner({
+        enabled: !anyPosModalOpen,
+        allowInElement: searchInputRef.current,
+        onClearAllowedElement: () => setSearchQuery(''),
+        onScan: (normalizedCode) => handleResolvedBarcodeScan(normalizedCode),
+    });
 
     const selectedCustomer = useMemo(
         () => customers.find((c) => c.id === customerId) ?? null,
@@ -193,26 +307,32 @@ export default function PosIndex({
     }, [products, searchQuery, selectedCategory]);
 
     const handleBarcodeOrSearchEnter = () => {
-        const q = searchQuery.trim().toLowerCase();
-        if (!q) return;
+        const raw = searchQuery.trim();
+        if (!raw) return;
 
-        // 1. Exact barcode match across any product unit
-        for (const p of products) {
-            const matchedUnit = p.units.find(
-                (u) => u.barcode && u.barcode.toLowerCase() === q,
-            );
-            if (matchedUnit && matchedUnit.id) {
-                addProduct(p, matchedUnit.id, 1);
-                setSearchQuery('');
-                showToast(`+1 ${p.name} (${matchedUnit.unit_code})`);
-                return;
-            }
+        const norm = normalizeBarcode(raw);
+
+        // 1. O(1) Normalized Barcode match across any product unit
+        if (norm && barcodeLookupMap.has(norm)) {
+            setSearchQuery('');
+            handleResolvedBarcodeScan(norm);
+            return;
         }
+
+        // 1b. Check if typed barcode belongs to an inactive product
+        if (norm && inactiveBarcodeMap.has(norm)) {
+            setSearchQuery('');
+            handleResolvedBarcodeScan(norm);
+            return;
+        }
+
+        const q = raw.toLowerCase();
 
         // 2. Exact SKU match or single filtered result
         const exactSku = products.find((p) => p.sku.toLowerCase() === q);
         if (exactSku) {
             addProduct(exactSku);
+            playScanSuccessBeep();
             setSearchQuery('');
             showToast(`+1 ${exactSku.name}`);
             return;
@@ -220,8 +340,16 @@ export default function PosIndex({
 
         if (filteredProducts.length === 1) {
             addProduct(filteredProducts[0]);
+            playScanSuccessBeep();
             setSearchQuery('');
             showToast(`+1 ${filteredProducts[0].name}`);
+            return;
+        }
+
+        // 3. If user typed/pasted a numeric barcode (>= 8 digits) that isn't registered yet, open link modal
+        if (norm && /^\d{8,14}$/.test(norm) && filteredProducts.length === 0) {
+            setSearchQuery('');
+            handleResolvedBarcodeScan(norm);
         }
     };
 
@@ -476,6 +604,7 @@ export default function PosIndex({
                                 product={prod}
                                 isMemberCustomer={isMemberCustomer}
                                 selected={selectedCartItem?.lineKey === item.lineKey}
+                                flashing={flashingLineKey === item.lineKey}
                                 onSelect={() => selectLine(item.lineKey)}
                                 onStepQty={(delta) => stepItemQty(item.lineKey, delta)}
                                 onSetQty={(q) => setItemQty(item.lineKey, q)}
@@ -665,6 +794,28 @@ export default function PosIndex({
                         <span>Riwayat ({recentTransactions.length})</span>
                     </button>
 
+                    {/* Scanner Beep Mute/Unmute Toggle */}
+                    <button
+                        type="button"
+                        onClick={() => {
+                            const next = !scannerMuted;
+                            setScannerMuted(next);
+                            setScannerMutedState(next);
+                        }}
+                        title={
+                            scannerMuted
+                                ? 'Bunyi beep scanner dimatikan (klik untuk nyalakan)'
+                                : 'Bunyi beep scanner aktif (klik untuk bisukan)'
+                        }
+                        className="inline-flex h-10 w-10 items-center justify-center rounded-full border border-border bg-card text-muted-foreground hover:bg-surface-subtle hover:text-foreground"
+                    >
+                        {scannerMuted ? (
+                            <VolumeX className="h-4 w-4 text-rose-500" />
+                        ) : (
+                            <Volume2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                        )}
+                    </button>
+
                     {/* Printer Status Pill */}
                     <button
                         type="button"
@@ -720,37 +871,55 @@ export default function PosIndex({
                 <div className="space-y-4">
                     {/* Search & Barcode Scanner Input */}
                     <div className="bento-card p-3.5">
-                        <div className="relative flex items-center">
-                            <Search className="pointer-events-none absolute left-3.5 h-4 w-4 text-muted-foreground" />
-                            <input
-                                ref={searchInputRef}
-                                type="text"
-                                value={searchQuery}
-                                onChange={(e) => setSearchQuery(e.target.value)}
-                                onKeyDown={(e) => {
-                                    if (e.key === 'Enter') {
-                                        e.preventDefault();
-                                        handleBarcodeOrSearchEnter();
-                                    }
-                                }}
-                                placeholder="Cari nama barang, SKU, atau scan barcode (F2) lalu Enter..."
-                                className="h-11 w-full rounded-full border border-border bg-surface-subtle pl-10 pr-24 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:bg-card focus:outline-none"
-                            />
-                            <div className="absolute right-2.5 flex items-center gap-1">
-                                {searchQuery && (
-                                    <button
-                                        type="button"
-                                        onClick={() => setSearchQuery('')}
-                                        className="flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground hover:bg-card"
+                        <div className="flex items-center gap-2">
+                            <div className="relative flex flex-1 items-center">
+                                <Search className="pointer-events-none absolute left-3.5 h-4 w-4 text-muted-foreground" />
+                                <input
+                                    ref={searchInputRef}
+                                    type="text"
+                                    value={searchQuery}
+                                    onChange={(e) => setSearchQuery(e.target.value)}
+                                    onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                            e.preventDefault();
+                                            handleBarcodeOrSearchEnter();
+                                        }
+                                    }}
+                                    placeholder="Langsung scan barcode kapan saja, atau ketik nama / SKU (F2)..."
+                                    className="h-11 w-full rounded-full border border-border bg-surface-subtle pl-10 pr-24 text-sm text-foreground placeholder:text-muted-foreground focus:border-primary focus:bg-card focus:outline-none"
+                                />
+                                <div className="absolute right-2.5 flex items-center gap-1">
+                                    {searchQuery && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setSearchQuery('')}
+                                            className="flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground hover:bg-card"
+                                        >
+                                            <X className="h-3.5 w-3.5" />
+                                        </button>
+                                    )}
+                                    <span
+                                        title="Global Scan Aktif: tinggal tembak scanner USB/Bluetooth tanpa klik kolom ini"
+                                        className="hidden items-center gap-1 rounded-full bg-emerald-500/12 px-2 py-1 font-mono text-[10px] font-bold text-emerald-700 sm:inline-flex dark:text-emerald-300"
                                     >
-                                        <X className="h-3.5 w-3.5" />
-                                    </button>
-                                )}
-                                <span className="hidden items-center gap-1 rounded-full bg-card px-2 py-1 font-mono text-[10px] font-semibold text-muted-foreground sm:inline-flex">
-                                    <Barcode className="h-3 w-3" />
-                                    F2
-                                </span>
+                                        <Barcode className="h-3 w-3" />
+                                        SIAP SCAN
+                                    </span>
+                                </div>
                             </div>
+
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setLastCameraLabel(null);
+                                    setCameraScannerOpen(true);
+                                }}
+                                title="Scan barcode produk memakai kamera HP / Laptop (Mode Beruntun)"
+                                className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full border border-primary/35 bg-primary/10 px-3.5 text-xs font-bold text-primary transition-colors hover:bg-primary/18"
+                            >
+                                <Camera className="h-4 w-4" />
+                                <span className="hidden sm:inline">Kamera</span>
+                            </button>
                         </div>
 
                         {/* Category Filter Pills */}
@@ -1165,6 +1334,76 @@ export default function PosIndex({
                 qrisConfig={qrisConfig}
                 amount={grandTotal > 0 ? grandTotal : null}
                 onClose={() => setQrisDisplayOpen(false)}
+            />
+
+            {/* CONTINUOUS 1D CAMERA BARCODE SCANNER */}
+            <BarcodeCameraModal
+                open={cameraScannerOpen}
+                mode="continuous"
+                title="Scan Kamera Kasir (Beruntun)"
+                lastResolvedLabel={lastCameraLabel}
+                onDetected={(code) => handleResolvedBarcodeScan(code)}
+                onClose={() => setCameraScannerOpen(false)}
+            />
+
+            {/* UNKNOWN / INACTIVE BARCODE LINK & REACTIVATE MODAL */}
+            <UnknownBarcodeModal
+                open={unknownBarcodeTarget !== null}
+                scannedBarcode={unknownBarcodeTarget}
+                context="pos"
+                products={products}
+                inactiveHit={
+                    unknownBarcodeTarget
+                        ? (inactiveBarcodeMap.get(unknownBarcodeTarget) ?? null)
+                        : null
+                }
+                canManageProducts={canManageProducts}
+                onClose={() => setUnknownBarcodeTarget(null)}
+                onProductLinked={(updatedProd, targetUnitId, releasedBarcode) => {
+                    setProducts((prev) =>
+                        prev.map((p) => (p.id === updatedProd.id ? updatedProd : p)),
+                    );
+                    if (releasedBarcode) {
+                        setInactiveBarcodes((prev) =>
+                            prev.filter(
+                                (ib) =>
+                                    normalizeBarcode(ib.barcode) !==
+                                    normalizeBarcode(releasedBarcode),
+                            ),
+                        );
+                    }
+                    setUnknownBarcodeTarget(null);
+                    addProduct(updatedProd, targetUnitId, 1);
+                    triggerLineFlash(updatedProd.id, targetUnitId);
+                    playScanSuccessBeep();
+                    const unitObj = updatedProd.units.find((u) => u.id === targetUnitId);
+                    showToast(
+                        `Barcode ditautkan & +1 ${updatedProd.name} (${unitObj?.unit_code ?? 'pcs'})`,
+                    );
+                }}
+                onProductReactivated={(reactivatedProd, targetUnitId, reactivatedBarcode) => {
+                    setProducts((prev) => {
+                        const exists = prev.some((p) => p.id === reactivatedProd.id);
+                        return exists
+                            ? prev.map((p) =>
+                                  p.id === reactivatedProd.id ? reactivatedProd : p,
+                              )
+                            : [reactivatedProd, ...prev];
+                    });
+                    setInactiveBarcodes((prev) =>
+                        prev.filter(
+                            (ib) =>
+                                ib.product_id !== reactivatedProd.id &&
+                                normalizeBarcode(ib.barcode) !==
+                                    normalizeBarcode(reactivatedBarcode),
+                        ),
+                    );
+                    setUnknownBarcodeTarget(null);
+                    addProduct(reactivatedProd, targetUnitId, 1);
+                    triggerLineFlash(reactivatedProd.id, targetUnitId);
+                    playScanSuccessBeep();
+                    showToast(`"${reactivatedProd.name}" diaktifkan & +1 masuk keranjang.`);
+                }}
             />
         </AppShell>
     );

@@ -50,6 +50,7 @@ Saat mendelegasikan tugas ke *subagent* atau membagi fase pengembangan, gunakan 
   - Layar POS Zustand (siklus hidup `client_uuid` idempoten, *Unit Pill Switcher*, kalkulator `Rp -> Kg`, produk *Pinned*, modal Retur Sebagian).
   - Kompilator struk browser `escposEncoder.ts` (58mm/80mm, QR, auto-cutter, sinyal laci `ESC p`) & driver `thermalPrinter.ts` (WebUSB, WebBluetooth, fallback print/WA) yang bekerja penuh secara offline.
   - Layar Review Foto Nota AI, UI Rekonsiliasi QRIS Manajer, dan Form Pengaturan Super Admin.
+- **Aturan Ketat:** Untuk setiap pekerjaan UI (`web/resources/js/`, `web/resources/css/`), wajib menggunakan `design-system.md` sebagai arah desain (*design direction* setara `DESIGN.md`) serta memuat skill `antislop` (`.agents/skills/antislop/SKILL.md`) + `antislop-ui` (`.agents/skills/antislop-ui/SKILL.md`) dengan **Mode: `during`** (diterapkan selama perencanaan & penulisan kode, ditutup dengan *Delivery Gate*).
 
 ### Agent 5 — `qa-security-verifier`
 - **Area Kepemilikan:** `web/tests/`, `rust-engine/tests/`, audit kepatuhan `rules.md`.
@@ -63,3 +64,15 @@ Saat mendelegasikan tugas ke *subagent* atau membagi fase pengembangan, gunakan 
 
 1. **Urutan Perubahan Lintas Lapisan:** Kunci `schema.md` -> Kunci kontrak JSON `RustEngineClient.php` <-> struct `serde` Rust -> Kunci tipe TypeScript `web/resources/js/types/`.
 2. **Siklus Wajib Tiap Sesi:** Baca `CLAUDE.md` & `status.md` -> Implementasi bersih sesuai `rules.md` -> Jalankan verifikasi (`php artisan test`, `npm run typecheck`, `cargo test && cargo clippy`) -> Perbarui checklist di `status.md`.
+3. **Standar Pekerjaan UI (`antislop` Mode `during`):** Setiap tugas pembuatan, perubahan, atau review UI wajib mengaktifkan skill `antislop` + `antislop-ui` pada **Mode: `during`** dengan berpedoman pada `design-system.md` sebagai dokumen arah desain proyek.
+
+<!-- antislop:start -->
+## antislop
+For UI, copy, people, mobile layout, code comments, or a pixel clone from a reference, read these installed skill files directly (use these paths even if a same-named global skill exists):
+- Core filter, UI, copy, or code comments: `antislop`: `.agents/skills/antislop/SKILL.md`
+- UI / visual: `antislop-ui`: `.agents/skills/antislop-ui/SKILL.md`
+Before starting UI, web, copy, or code comment work, follow the core's "Two Usage Modes" section in strict order: explicit session instruction first, then global preference, then ask. A session instruction always wins. For a resolved mode, say `antislop active: <mode> (session override).` or `antislop active: <mode> (global preference).` once before presenting findings or making edits, using the actual mode and source. Acknowledging the user's request without naming the source does not replace this notice. For a task with no UI, copy, interface, or comment surface, do not load or apply antislop and do not ask the mode question.
+Only an explicit choice of antislop during or after selects a session mode. A request to review, audit, or avoid file edits does not select a mode; read the global preference in that case. Another skill's mode does not select antislop's mode.
+If the mode is unresolved, ask during/after and end the response; wait for the answer before any UI review, planning, or concept. For read-only tasks, put the active-mode notice only at the start of the final answer, never in progress messages. For editing tasks, announce before the first edit and omit it from the final answer.
+To update antislop later: `npx antislop-ai --update`, or run `npx antislop-ai` and pick Overwrite them.
+<!-- antislop:end -->

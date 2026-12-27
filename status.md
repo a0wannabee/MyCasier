@@ -1,6 +1,6 @@
 # Status Proyek & Peta Jalan Implementasi — MyCasier
 
-> **Pembaruan Terakhir:** 2026-12-26 (Core MVP + Hardening + UX/AI/XLSX Polish Selesai & Live di ASUS Ubuntu 24.04 Server — 49 Test / 510 Assertions Lulus)  
+> **Pembaruan Terakhir:** 2026-12-27 (Core MVP + Hardening + UX/AI/XLSX + Full Barcode Scanner Suite Selesai & Live di ASUS Ubuntu 24.04 Server — 55 Test / 567 Assertions Lulus)  
 > **Fase Aktif:** Live Production di ASUS VivoBook E410MA (`Ubuntu 24.04 LTS` + Tailscale Funnel HTTPS)  
 
 ---
@@ -13,7 +13,7 @@
 | **Dokumentasi Fondasi (9 File)** | Selesai | `prd.md`, `architecture.md`, `schema.md`, `design-system.md`, `hardware.md`, `rules.md`, `CLAUDE.md`, `AGENTS.md`, `status.md`. |
 | **Backend Core (`web/` - Laravel 12 + PG17)** | Selesai (Day 1–7) | Auth, Dynamic RBAC, PIN Manajer, Katalog, Stok Masuk 3 jalur, Shift Laci Blind Count, Checkout Idempoten, Buku Kasbon, Void Shift Aktif, Retur Prorata, Dashboard Laba Bersih, Rekonsiliasi QRIS, & Settings + Backup 1-Klik. |
 | **Focused Sidecar (`rust-engine/` - Axum)** | Selesai | Axum `:8081`, `X-Internal-Token`, `/health`, Excel (`calamine`), & Vision AI Nota (`.webp` enhancer, Gemini/OpenAI, fuzzy matcher) + unit tests. |
-| **Frontend & Browser ESC/POS (React 19 TS)** | Selesai (Day 1–7) | Soft Bento v1.5 responsif 100% self-hosted fonts: Live Overview, POS (`Tutup Kasir` langsung, `Uang Pas (F8)`, Zoom QRIS), Kasbon, Stok Masuk 3 jalur (`.xlsx` multi-kolom & auto-create produk baru), Produk, Keuangan & Rekonsiliasi QRIS (WIB), Pengguna (Email & PIN Manajer), & Pengaturan Super Admin + `escposEncoder.ts` (WebUSB/BLE). |
+| **Frontend & Browser ESC/POS (React 19 TS)** | Selesai (Day 1–7 + Barcode Suite) | Soft Bento v1.5 responsif 100% self-hosted fonts: Live Overview, POS (`Tutup Kasir`, `Uang Pas (F8)`, Zoom QRIS, Global HID Scan + Kamera 1D Beruntun + Link/Reaktivasi Barcode), Kasbon, Stok Masuk 3 jalur (`.xlsx` multi-kolom, auto-create produk, & Global/Kamera Scan), Produk (Generator Barcode Internal `20...` non-curah + Cetak Label ESC/POS `GS k` & Stiker SVG), Keuangan (WIB), Pengguna, & Pengaturan. |
 | **Live Server Ubuntu 24.04 + Tailscale Funnel** | Aktif / Live | Deployed di laptop server Ubuntu 4GB (`Nginx + PHP-FPM 8.3 + PostgreSQL 17 + systemd mycasier-rust + Tailscale Funnel HTTPS`). |
 
 ---
@@ -76,7 +76,7 @@
 - [x] Form Pengaturan Super Admin (Profil & warna aksen toko, form struk + preview monospace, matriks toggle RBAC, upload QRIS Statis, aturan saran pembulatan harga jual, API Key & model AI terenkripsi, backup 1-klik).
 
 #### Milestone 7: Pengujian Akuntansi Kritis & Paket Deploy Caddy + AdGuard Home + Cloudflare Tunnel
-- [x] Automated test suite (`49 passed / 510 assertions` di SQLite & PostgreSQL 17 GitHub Actions CI + Rust `cargo clippy -D warnings` & `cargo test`) untuk presisi `NUMERIC(15,4)`, klik ganda `client_uuid`, prorata retur nota berdiskon & distribusi cap non-negatif lintas baris, anti *double-count* retur rusak + ledger 2 langkah seimbang (`return_damaged_in` + `damage_out`), perlindungan `avg_cost` saat void/retur item HPP `0`, konfirmasi harga kemasan saat konversi berubah, rumus laci shift + approval `cash_out`, rekonsiliasi QRIS, ekspor/template `.xlsx` multi-kolom, auto-create produk baru tanpa kebocoran HPP ke `staff`, dan uji `0` kebocoran `avg_cost` historis ke `staff`.
+- [x] Automated test suite (`55 passed / 567 assertions` di SQLite & PostgreSQL 17 GitHub Actions CI + TypeScript 1D decoder/encoder roundtrip tests + Rust `cargo clippy -D warnings` & `cargo test`) untuk presisi `NUMERIC(15,4)`, klik ganda `client_uuid`, prorata retur nota berdiskon & distribusi cap non-negatif lintas baris, anti *double-count* retur rusak + ledger 2 langkah seimbang (`return_damaged_in` + `damage_out`), perlindungan `avg_cost` saat void/retur item HPP `0`, konfirmasi harga kemasan saat konversi berubah, rumus laci shift + approval `cash_out`, rekonsiliasi QRIS, ekspor/template `.xlsx` multi-kolom, normalisasi & penautan barcode + reaktivasi produk nonaktif + generator barcode internal `20...` (blokir satuan curah desimal), serta uji `0` kebocoran `avg_cost` historis ke `staff`.
 - [ ] Paket `deploy/` siap jalan: `setup-ubuntu-dns.sh` (nonaktifkan `DNSStubListener` port 53 Ubuntu), `Caddyfile` (TLS Let's Encrypt via Cloudflare DNS-01), container `AdGuard Home` LAN DNS (panduan SSID Kasir + Static DNS / opsi DHCP AdGuard + mematikan *Private/Secure DNS*), `cloudflared` service, dan `backup-offsite.sh` ke Cloudflare R2 / Google Drive.
 
 ---
@@ -84,7 +84,7 @@
 ### Fase 2 — Ekspansi Kustomisasi & Loyalitas (`SHOULD HAVE`)
 - [ ] **Role/Tier Member & Harga Khusus Member / Grosir.**
 - [ ] **Custom Fields Builder (`JSONB`) & Visual POS Layout / Receipt Builder.**
-- [ ] **Stock Opname Terpandu via HP** & **PWA Offline Queue** *(untuk deployment Cloud)*.
+- [ ] **Stock Opname Terpandu via HP**, **Integrasi Barcode Timbangan Digital Cetak Stiker (`21`/`22` + Kode PLU)**, & **PWA Offline Queue** *(untuk deployment Cloud)*.
 
 ### Fase 3 — Pembayaran Otomatis & Multi-Cabang (`COULD HAVE`)
 - [ ] Integrasi **QRIS Dinamis Otomatis** (Midtrans / Xendit / Duitku webhook).

@@ -100,6 +100,18 @@ export interface ProductItem {
     units: ProductUnitItem[];
 }
 
+export interface InactiveBarcodeItem {
+    barcode: string;
+    product_id: number;
+    product_name: string;
+    product_sku: string;
+    product_unit_id: number;
+    unit_id: number;
+    unit_code: string;
+    unit_name: string;
+    sell_price: string;
+}
+
 export interface ManagedUserItem {
     id: number;
     name: string;

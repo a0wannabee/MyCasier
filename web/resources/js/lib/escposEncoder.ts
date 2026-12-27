@@ -1,3 +1,4 @@
+import { isValidGs1CheckDigit, normalizeBarcode } from '@/lib/barcode';
 import type { ReceiptConfig, TransactionReceipt } from '@/types';
 
 const ESC = 0x1b;
@@ -459,4 +460,119 @@ export function encodeReceiptEscPos(
 
 export function buildDrawerKickCommand(): Uint8Array {
     return new Uint8Array([ESC, 0x70, 0x00, 0x19, 0xfa]);
+}
+
+export interface EscPosBarcodeLabelOptions {
+    productName: string;
+    unitCode: string;
+    barcode: string;
+    sellPrice?: number | string | null;
+    showPrice?: boolean;
+    storeName?: string | null;
+    paperWidthMm?: 58 | 80 | number;
+    copies?: number;
+    cutPaper?: boolean;
+}
+
+/**
+ * Encodes 1..100 barcode shelf/item labels using native ESC/POS 1D barcode commands:
+ * - GS h (height), GS w (module width), GS H (HRI digits below),
+ * - GS k 67 (EAN-13), GS k 68 (EAN-8), or GS k 73 ({B Code 128 fallback).
+ */
+export function encodeBarcodeLabelsEscPos(
+    options: EscPosBarcodeLabelOptions,
+): Uint8Array {
+    const paperWidthMm = options.paperWidthMm ?? 58;
+    const width = getColumnsForPaperWidth(paperWidthMm);
+    const copies = Math.max(1, Math.min(100, Math.trunc(options.copies ?? 1)));
+    const showPrice = options.showPrice ?? true;
+    const shouldCut = options.cutPaper ?? true;
+    const normalized =
+        normalizeBarcode(options.barcode) ?? sanitizeAscii(options.barcode);
+
+    const chunks: Uint8Array[] = [];
+    const pushBytes = (...bytes: number[]) => chunks.push(new Uint8Array(bytes));
+    const pushLine = (text: string) => {
+        chunks.push(textEncoder.encode(`${sanitizeAscii(text)}\n`));
+    };
+
+    // Initialize printer
+    pushBytes(ESC, 0x40);
+
+    for (let copy = 0; copy < copies; copy++) {
+        pushBytes(ESC, 0x61, 0x01); // Center align
+
+        if (options.storeName) {
+            pushLine(options.storeName.slice(0, width));
+        }
+
+        // Product Name (Bold, max 2 wrapped lines)
+        pushBytes(ESC, 0x45, 0x01);
+        const nameLines = wrapText(options.productName, width).slice(0, 2);
+        for (const nl of nameLines) {
+            pushLine(nl);
+        }
+        pushBytes(ESC, 0x45, 0x00);
+
+        // Optional Sell Price + Unit line
+        const cleanUnit = sanitizeAscii(options.unitCode).toUpperCase() || 'PCS';
+        if (showPrice && options.sellPrice !== null && options.sellPrice !== undefined) {
+            pushBytes(ESC, 0x45, 0x01);
+            pushLine(`${formatRp(options.sellPrice)} / ${cleanUnit}`);
+            pushBytes(ESC, 0x45, 0x00);
+        } else {
+            pushLine(`[${cleanUnit}]`);
+        }
+
+        // 1D Barcode configuration
+        pushBytes(GS, 0x68, 0x48); // Height = 72 dots
+        pushBytes(GS, 0x77, paperWidthMm >= 80 ? 0x03 : 0x02); // Module width 2 (58mm) or 3 (80mm)
+        pushBytes(GS, 0x48, 0x02); // Print HRI human-readable characters below barcode
+
+        if (/^\d{13}$/.test(normalized) && isValidGs1CheckDigit(normalized) === true) {
+            // GS k 67 12 d1..d12 (JAN13 / EAN-13 Function B; printer appends verified 13th check digit)
+            const payload12 = textEncoder.encode(normalized.slice(0, 12));
+            pushBytes(GS, 0x6b, 67, payload12.length);
+            chunks.push(payload12);
+        } else if (/^\d{8}$/.test(normalized) && isValidGs1CheckDigit(normalized) === true) {
+            // GS k 68 7 d1..d7 (JAN8 / EAN-8 Function B)
+            const payload7 = textEncoder.encode(normalized.slice(0, 7));
+            pushBytes(GS, 0x6b, 68, payload7.length);
+            chunks.push(payload7);
+        } else {
+            // GS k 73 n {B <Code128 Subset B ASCII>
+            const safeCode = sanitizeAscii(normalized).slice(0, 22) || '000000';
+            const escapedBytes: number[] = [0x7b, 0x42]; // "{B"
+            for (let i = 0; i < safeCode.length; i++) {
+                const ch = safeCode.charCodeAt(i);
+                if (ch === 0x7b) {
+                    escapedBytes.push(0x7b, 0x7b); // Escape literal '{'
+                } else {
+                    escapedBytes.push(ch);
+                }
+            }
+            pushBytes(GS, 0x6b, 73, escapedBytes.length, ...escapedBytes);
+        }
+
+        pushBytes(LF, LF);
+
+        if (copy < copies - 1) {
+            pushLine('-'.repeat(Math.min(width, 24)));
+        }
+    }
+
+    pushBytes(LF, LF);
+    if (shouldCut) {
+        pushBytes(GS, 0x56, 0x42, 0x00);
+    }
+
+    const totalLength = chunks.reduce((sum, arr) => sum + arr.length, 0);
+    const merged = new Uint8Array(totalLength);
+    let offset = 0;
+    for (const chunk of chunks) {
+        merged.set(chunk, offset);
+        offset += chunk.length;
+    }
+
+    return merged;
 }

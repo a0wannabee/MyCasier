@@ -209,6 +209,10 @@ class DatabaseSeeder extends Seeder
                 'model' => 'gemini-3.5-flash-lite',
                 'api_key_encrypted' => null,
             ],
+            'barcode_rules' => [
+                'internal_prefix' => '20',
+                'last_internal_seq' => 0,
+            ],
         ];
 
         foreach ($defaultSettings as $namespace => $payload) {

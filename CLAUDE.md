@@ -19,6 +19,7 @@ Aplikasi web **Kasir (POS), Inventori Multi-Satuan + Vision AI Nota, Manajemen K
 - Arsitektur tanpa Redis, kontrak Rust `:8081`, TypeScript ESC/POS, & Split-DNS HTTPS -> `architecture.md`
 - Definisi **27 tabel domain PostgreSQL**, indeks komposit `store_id`, & query SQL resmi -> `schema.md`
 - Token warna, font `.woff2` *self-hosted*, & layout responsif Desktop/Tab/Mobile -> `design-system.md`
+- Filter kualitas & anti-slop UI (Mode: `during`) -> `.agents/skills/antislop/SKILL.md` + `.agents/skills/antislop-ui/SKILL.md`
 - Hardware printer WebUSB/WebBluetooth, laci RJ11, Mini-Server 6W, & risiko Cloud Free -> `hardware.md`
 - Invarian keuangan (`NUMERIC(15,4)`), `client_uuid`, cutoff Void vs Retur, & keamanan RBAC -> `rules.md`
 - Pembagian 5 peran spesialis sub-agent & kontrak sinkronisasi -> `AGENTS.md`
@@ -62,4 +63,5 @@ cargo clippy -- -D warnings  # Linter ketat tanpa warning
    - *Void* hanya diizinkan selama `cashier_shifts.status = 'open'` tempat transaksi dibuat (mendukung shift lewat tengah malam; evaluasi periode memakai `stores.timezone`).
    - Setelah shift tutup atau untuk retur sebagian, gunakan `transaction_returns` (`cashier_shift_id` nullable bila `refund_cash = 0`), hitung refund **prorata terhadap diskon nota & pajak** (maks `grand_total`, simpan porsi pajak di `tax_refunded` sehingga pengurang Omzet Bersih = `total_refund_amount - tax_refunded`), dan balik HPP penjualan untuk **semua** item retur (`good_restock` merekalkulasi `avg_cost`; `damaged_writeoff` masuk 1x ke kerugian stok).
 5. **Batas Data Modal `staff` & Offline-Safe Assets:** `staff` hanya boleh melihat `net_base_buy_cost` pada nota yang sedang ia input—backend **wajib memfilter keluar** `avg_cost`, `last_buy_cost`, `prev_avg_cost`, `new_avg_cost`, `cogs_snapshot` dari seluruh payload `staff` dan memblokir `403` untuk `/finance/*`; gunakan font `.woff2` *self-hosted* & TypeScript ESC/POS browser.
-6. **Update Status:** Perbarui progres di `status.md` setiap menyelesaikan fitur/milestone.
+6. **Filter UI Anti-Slop (Mode `during`):** Untuk seluruh pekerjaan UI (`web/resources/js/`, `web/resources/css/`), wajib memuat skill `.agents/skills/antislop/SKILL.md` + `.agents/skills/antislop-ui/SKILL.md` dalam **Mode: `during`** dengan `design-system.md` sebagai arah desain (*design direction*), lalu tutup pengiriman UI dengan laporan *Delivery Gate*.
+7. **Update Status:** Perbarui progres di `status.md` setiap menyelesaikan fitur/milestone.

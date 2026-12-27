@@ -2,16 +2,20 @@
 
 namespace App\Http\Controllers\Catalog;
 
+use App\Actions\Auth\VerifyManagerPinAction;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\ProductResource;
 use App\Models\AuditLog;
 use App\Models\Category;
 use App\Models\Product;
 use App\Models\ProductUnit;
+use App\Models\StoreSetting;
 use App\Models\Supplier;
 use App\Models\Unit;
 use App\Models\User;
 use App\Services\SimpleXlsxWriter;
+use App\Support\Barcode;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -26,17 +30,23 @@ class ProductController extends Controller
     public function index(Request $request): Response
     {
         $search = trim((string) $request->string('search'));
+        $normalizedSearchBarcode = Barcode::normalize($search);
         $categoryId = $request->integer('category_id') ?: null;
         $pinnedOnly = $request->boolean('pinned_only');
 
         $productsQuery = Product::query()
             ->with(['category', 'baseUnit', 'productUnits.unit'])
-            ->when($search !== '', function ($query) use ($search): void {
+            ->when($search !== '', function ($query) use ($search, $normalizedSearchBarcode): void {
                 $like = '%'.$search.'%';
-                $query->where(function ($sub) use ($like): void {
+                $query->where(function ($sub) use ($like, $normalizedSearchBarcode): void {
                     $sub->where('name', 'like', $like)
                         ->orWhere('sku', 'like', $like)
-                        ->orWhereHas('productUnits', fn ($pu) => $pu->where('barcode', 'like', $like));
+                        ->orWhereHas('productUnits', function ($pu) use ($like, $normalizedSearchBarcode): void {
+                            $pu->where('barcode', 'like', $like);
+                            if ($normalizedSearchBarcode !== null) {
+                                $pu->orWhere('barcode', $normalizedSearchBarcode);
+                            }
+                        });
                 });
             })
             ->when($categoryId !== null, fn ($query) => $query->where('category_id', $categoryId))
@@ -45,9 +55,12 @@ class ProductController extends Controller
             ->orderBy('name');
 
         $products = $productsQuery->get();
+        /** @var User $user */
+        $user = $request->user();
 
         return Inertia::render('Products/Index', [
             'products' => ProductResource::collection($products)->resolve($request),
+            'inactiveBarcodes' => Barcode::inactiveBarcodesForStore($user->store_id),
             'categories' => Category::query()->orderBy('sort_order')->orderBy('name')->get(),
             'units' => Unit::query()->orderBy('code')->get(),
             'suppliers' => Supplier::query()->orderBy('name')->get(),
@@ -258,6 +271,311 @@ class ProductController extends Controller
     }
 
     /**
+     * Link or overwrite a barcode onto an existing ProductUnit from POS or Stock-In.
+     * Requires either 'products.manage' permission directly or a valid Manager PIN.
+     */
+    public function linkBarcode(
+        Request $request,
+        ProductUnit $productUnit,
+        VerifyManagerPinAction $verifyPin,
+    ): JsonResponse {
+        /** @var User $user */
+        $user = $request->user();
+        $storeId = $user->store_id;
+
+        if ((int) $productUnit->store_id !== (int) $storeId) {
+            abort(404);
+        }
+
+        if (
+            ! $user->hasPermission('products.manage')
+            && ! $user->hasPermission('pos.access')
+            && ! $user->hasPermission('inventory.stock_in')
+        ) {
+            abort(403);
+        }
+
+        $validated = $request->validate([
+            'barcode' => ['required', 'string', 'max:80'],
+            'manager_pin' => ['nullable', 'string', 'max:12'],
+        ]);
+
+        $approver = null;
+        if (! $user->hasPermission('products.manage')) {
+            $pin = trim((string) ($validated['manager_pin'] ?? ''));
+            if ($pin === '') {
+                return response()->json([
+                    'message' => 'Izin pengelolaan produk diperlukan. Masukkan PIN Manajer untuk menautkan barcode.',
+                    'requires_pin' => true,
+                ], 403);
+            }
+
+            $approver = $verifyPin->execute($user, $pin, 'products.manage', $request->ip());
+        }
+
+        $normalized = Barcode::normalize($validated['barcode']);
+        if ($normalized === null || strlen($normalized) > 80) {
+            throw ValidationException::withMessages([
+                'barcode' => 'Format barcode tidak valid atau kosong.',
+            ]);
+        }
+
+        $releasedInactiveBarcode = null;
+
+        $product = DB::transaction(function () use (
+            $productUnit,
+            $normalized,
+            $storeId,
+            $user,
+            $approver,
+            $request,
+            &$releasedInactiveBarcode
+        ): Product {
+            /** @var ProductUnit $lockedTarget */
+            $lockedTarget = ProductUnit::query()
+                ->with(['product', 'unit'])
+                ->where('store_id', $storeId)
+                ->lockForUpdate()
+                ->findOrFail($productUnit->id);
+
+            $conflict = ProductUnit::query()
+                ->with(['product', 'unit'])
+                ->where('store_id', $storeId)
+                ->where('barcode', $normalized)
+                ->where('id', '!=', $lockedTarget->id)
+                ->lockForUpdate()
+                ->first();
+
+            if ($conflict !== null) {
+                if ($conflict->product?->is_active) {
+                    $ownerName = $conflict->product->name;
+                    $ownerUnit = $conflict->unit?->name ?? $conflict->unit?->code ?? 'Satuan';
+                    throw ValidationException::withMessages([
+                        'barcode' => "Barcode ini sudah dipakai oleh {$ownerName} ({$ownerUnit}).",
+                    ]);
+                }
+
+                // Release barcode from deactivated product atomically and record in audit log
+                $oldOwnerName = $conflict->product?->name ?? 'Produk Nonaktif';
+                $conflict->update(['barcode' => null]);
+                $releasedInactiveBarcode = $normalized;
+
+                AuditLog::record(
+                    storeId: $storeId,
+                    eventType: 'product.barcode_released_from_inactive',
+                    actorId: $user->id,
+                    approverId: $approver?->id,
+                    auditableType: Product::class,
+                    auditableId: $conflict->product_id,
+                    oldValues: [
+                        'barcode' => $normalized,
+                        'product_name' => $oldOwnerName,
+                        'unit_code' => $conflict->unit?->code,
+                    ],
+                    newValues: ['barcode' => null],
+                    ipAddress: $request->ip(),
+                );
+            }
+
+            $oldBarcode = $lockedTarget->barcode;
+            $lockedTarget->update(['barcode' => $normalized]);
+
+            AuditLog::record(
+                storeId: $storeId,
+                eventType: 'product.barcode_linked',
+                actorId: $user->id,
+                approverId: $approver?->id,
+                auditableType: Product::class,
+                auditableId: $lockedTarget->product_id,
+                oldValues: [
+                    'product_unit_id' => $lockedTarget->id,
+                    'unit_code' => $lockedTarget->unit?->code,
+                    'barcode' => $oldBarcode,
+                ],
+                newValues: [
+                    'product_unit_id' => $lockedTarget->id,
+                    'unit_code' => $lockedTarget->unit?->code,
+                    'barcode' => $normalized,
+                ],
+                ipAddress: $request->ip(),
+            );
+
+            /** @var Product $freshProduct */
+            $freshProduct = Product::query()
+                ->with(['category', 'baseUnit', 'productUnits.unit'])
+                ->where('store_id', $storeId)
+                ->findOrFail($lockedTarget->product_id);
+
+            return $freshProduct;
+        });
+
+        return response()->json([
+            'message' => "Barcode {$normalized} berhasil ditautkan ke {$product->name}.",
+            'barcode' => $normalized,
+            'released_inactive_barcode' => $releasedInactiveBarcode,
+            'product' => (new ProductResource($product))->resolve($request),
+        ]);
+    }
+
+    /**
+     * Reactivate a deactivated product (e.g. when its old barcode is scanned at POS or Stock-In).
+     */
+    public function reactivate(
+        Request $request,
+        Product $product,
+        VerifyManagerPinAction $verifyPin,
+    ): JsonResponse {
+        /** @var User $user */
+        $user = $request->user();
+        $storeId = $user->store_id;
+
+        if ((int) $product->store_id !== (int) $storeId) {
+            abort(404);
+        }
+
+        if (
+            ! $user->hasPermission('products.manage')
+            && ! $user->hasPermission('pos.access')
+            && ! $user->hasPermission('inventory.stock_in')
+        ) {
+            abort(403);
+        }
+
+        $validated = $request->validate([
+            'manager_pin' => ['nullable', 'string', 'max:12'],
+        ]);
+
+        $approver = null;
+        if (! $user->hasPermission('products.manage')) {
+            $pin = trim((string) ($validated['manager_pin'] ?? ''));
+            if ($pin === '') {
+                return response()->json([
+                    'message' => 'Izin pengelolaan produk diperlukan. Masukkan PIN Manajer untuk mengaktifkan produk.',
+                    'requires_pin' => true,
+                ], 403);
+            }
+
+            $approver = $verifyPin->execute($user, $pin, 'products.manage', $request->ip());
+        }
+
+        $product->update(['is_active' => true]);
+
+        AuditLog::record(
+            storeId: $storeId,
+            eventType: 'product.reactivated',
+            actorId: $user->id,
+            approverId: $approver?->id,
+            auditableType: Product::class,
+            auditableId: $product->id,
+            oldValues: ['is_active' => false],
+            newValues: ['is_active' => true, 'name' => $product->name],
+            ipAddress: $request->ip(),
+        );
+
+        $product->load(['category', 'baseUnit', 'productUnits.unit']);
+
+        return response()->json([
+            'message' => "Produk \"{$product->name}\" berhasil diaktifkan kembali.",
+            'product' => (new ProductResource($product))->resolve($request),
+        ]);
+    }
+
+    /**
+     * Generate next unique 13-digit internal EAN-13 barcode (prefix '20') per store.
+     * Strictly disallowed for decimal/bulk units (Kg/Ons/Gr/Liter).
+     */
+    public function generateInternalBarcode(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $storeId = $user->store_id;
+
+        if (! $user->hasPermission('products.manage') && ! $user->hasPermission('inventory.stock_in')) {
+            abort(403, 'Anda tidak memiliki izin untuk membuat barcode internal.');
+        }
+
+        $validated = $request->validate([
+            'unit_id' => [
+                'required',
+                'integer',
+                Rule::exists('units', 'id')->where('store_id', $storeId),
+            ],
+            'exclude_barcodes' => ['nullable', 'array', 'max:50'],
+            'exclude_barcodes.*' => ['nullable', 'string', 'max:80'],
+        ]);
+
+        /** @var Unit $unit */
+        $unit = Unit::query()
+            ->where('store_id', $storeId)
+            ->findOrFail((int) $validated['unit_id']);
+
+        if ($unit->allow_decimal) {
+            throw ValidationException::withMessages([
+                'unit_id' => "Satuan \"{$unit->name}\" ({$unit->code}) adalah barang curah/timbang. Pembuatan barcode internal (20...) khusus untuk satuan non-desimal (Pcs/Pack/Dus).",
+            ]);
+        }
+
+        $excluded = collect($validated['exclude_barcodes'] ?? [])
+            ->map(fn ($b) => Barcode::normalize(is_string($b) ? $b : null))
+            ->filter()
+            ->values()
+            ->all();
+
+        $generated = DB::transaction(function () use ($storeId, $user, $unit, $excluded, $request): array {
+            $setting = StoreSetting::query()
+                ->where('store_id', $storeId)
+                ->where('namespace', 'barcode_rules')
+                ->lockForUpdate()
+                ->first();
+
+            if ($setting === null) {
+                $setting = StoreSetting::query()->create([
+                    'store_id' => $storeId,
+                    'namespace' => 'barcode_rules',
+                    'payload' => ['internal_prefix' => '20', 'last_internal_seq' => 0],
+                    'updated_by' => $user->id,
+                ]);
+            }
+
+            $payload = (array) ($setting->payload ?? []);
+            $seq = max(0, (int) ($payload['last_internal_seq'] ?? 0));
+            $ean13 = '';
+
+            do {
+                $seq++;
+                $ean13 = Barcode::buildInternalEan13($seq);
+                $inUse = in_array($ean13, $excluded, true) || ProductUnit::query()
+                    ->where('store_id', $storeId)
+                    ->where('barcode', $ean13)
+                    ->exists();
+            } while ($inUse);
+
+            $payload['internal_prefix'] = '20';
+            $payload['last_internal_seq'] = $seq;
+            $setting->update([
+                'payload' => $payload,
+                'updated_by' => $user->id,
+            ]);
+
+            AuditLog::record(
+                storeId: $storeId,
+                eventType: 'barcode.internal_generated',
+                actorId: $user->id,
+                newValues: [
+                    'barcode' => $ean13,
+                    'sequence' => $seq,
+                    'unit_code' => $unit->code,
+                ],
+                ipAddress: $request->ip(),
+            );
+
+            return ['barcode' => $ean13, 'sequence' => $seq];
+        });
+
+        return response()->json($generated);
+    }
+
+    /**
      * @return array<string, mixed>
      */
     private function validateProductPayload(Request $request, User $user, ?Product $existing = null): array
@@ -289,6 +607,7 @@ class ProductController extends Controller
             'is_pinned_pos' => ['boolean'],
             'allow_negative_stock' => ['boolean'],
             'is_active' => ['boolean'],
+            'release_inactive_barcodes' => ['nullable', 'boolean'],
             'units' => ['required', 'array', 'min:1'],
             'units.*.id' => ['nullable', 'integer'],
             'units.*.unit_id' => [
@@ -326,11 +645,19 @@ class ProductController extends Controller
                 }
             }
 
-            $barcode = isset($unitRow['barcode']) && trim((string) $unitRow['barcode']) !== ''
-                ? trim((string) $unitRow['barcode'])
-                : null;
+            $barcode = Barcode::normalize(isset($unitRow['barcode']) ? (string) $unitRow['barcode'] : null);
+            $validated['units'][$idx]['barcode'] = $barcode;
 
             if ($barcode !== null) {
+                if (str_starts_with($barcode, '20') && strlen($barcode) === 13 && Barcode::isValidGs1CheckDigit($barcode) === true) {
+                    $unitModel = Unit::query()->where('store_id', $storeId)->find($uId);
+                    if ($unitModel?->allow_decimal) {
+                        throw ValidationException::withMessages([
+                            "units.{$idx}.barcode" => "Barcode internal (20...) tidak diizinkan untuk satuan curah/desimal ({$unitModel->code}).",
+                        ]);
+                    }
+                }
+
                 if (in_array($barcode, $barcodesInRequest, true)) {
                     throw ValidationException::withMessages([
                         "units.{$idx}.barcode" => "Barcode \"{$barcode}\" duplikat pada form produk ini.",
@@ -338,16 +665,29 @@ class ProductController extends Controller
                 }
                 $barcodesInRequest[] = $barcode;
 
-                $duplicateInStore = ProductUnit::query()
+                $conflictUnit = ProductUnit::query()
+                    ->with(['product', 'unit'])
                     ->where('store_id', $storeId)
                     ->where('barcode', $barcode)
                     ->when($existing !== null, fn ($q) => $q->where('product_id', '!=', $existing->id))
-                    ->exists();
+                    ->first();
 
-                if ($duplicateInStore) {
-                    throw ValidationException::withMessages([
-                        "units.{$idx}.barcode" => "Barcode \"{$barcode}\" sudah digunakan produk lain di toko ini.",
-                    ]);
+                if ($conflictUnit !== null) {
+                    $ownerName = $conflictUnit->product?->name ?? 'Produk Lain';
+                    $ownerUnit = $conflictUnit->unit?->name ?? $conflictUnit->unit?->code ?? 'Satuan';
+                    $isInactiveOwner = $conflictUnit->product !== null && ! $conflictUnit->product->is_active;
+
+                    if ($isInactiveOwner && (bool) ($validated['release_inactive_barcodes'] ?? false)) {
+                        // Allowed; syncProductUnits will atomically release from inactive product.
+                    } elseif ($isInactiveOwner) {
+                        throw ValidationException::withMessages([
+                            "units.{$idx}.barcode" => "Barcode \"{$barcode}\" masih terikat pada produk nonaktif \"{$ownerName}\" ({$ownerUnit}). Aktifkan produk lama atau centang pindahkan barcode.",
+                        ]);
+                    } else {
+                        throw ValidationException::withMessages([
+                            "units.{$idx}.barcode" => "Barcode ini sudah dipakai oleh {$ownerName} ({$ownerUnit}).",
+                        ]);
+                    }
                 }
             }
         }
@@ -371,9 +711,16 @@ class ProductController extends Controller
 
         foreach ($unitsPayload as $row) {
             $isBase = (bool) $row['is_base'];
-            $barcode = isset($row['barcode']) && trim((string) $row['barcode']) !== ''
-                ? trim((string) $row['barcode'])
-                : null;
+            $barcode = Barcode::normalize(isset($row['barcode']) ? (string) $row['barcode'] : null);
+
+            if ($barcode !== null) {
+                ProductUnit::query()
+                    ->where('store_id', $storeId)
+                    ->where('barcode', $barcode)
+                    ->where('product_id', '!=', $product->id)
+                    ->whereHas('product', fn ($q) => $q->where('store_id', $storeId)->where('is_active', false))
+                    ->update(['barcode' => null]);
+            }
 
             $productUnit = ProductUnit::query()->updateOrCreate(
                 [

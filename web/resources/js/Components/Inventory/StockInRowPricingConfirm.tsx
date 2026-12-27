@@ -22,6 +22,7 @@ interface StockInRowPricingConfirmProps {
     item: StockInDraftItem;
     product: ProductItem;
     index: number;
+    flashing?: boolean;
     previousBaseBuyCost?: number | null;
     onChange: (patch: Partial<StockInDraftItem>) => void;
     onRemove: () => void;
@@ -39,6 +40,7 @@ export function StockInRowPricingConfirm({
     item,
     product,
     index,
+    flashing = false,
     previousBaseBuyCost = null,
     onChange,
     onRemove,
@@ -107,7 +109,14 @@ export function StockInRowPricingConfirm({
     };
 
     return (
-        <div className="rounded-2xl border border-border bg-card p-4 shadow-2xs transition-colors">
+        <div
+            className={cn(
+                'rounded-2xl border bg-card p-4 shadow-2xs transition-all duration-300',
+                flashing
+                    ? 'border-emerald-500 bg-emerald-500/10 ring-2 ring-emerald-400/50'
+                    : 'border-border',
+            )}
+        >
             {/* Row Header */}
             <div className="mb-3 flex items-start justify-between gap-3">
                 <div className="flex items-center gap-2.5">
@@ -210,6 +219,7 @@ export function StockInRowPricingConfirm({
                         step="any"
                         min="0"
                         required
+                        data-buy-price-input={item.localKey}
                         value={item.unit_buy_price}
                         onChange={(e) => onChange({ unit_buy_price: e.target.value })}
                         placeholder={
