@@ -14,6 +14,7 @@ use App\Models\Product;
 use App\Models\StoreSetting;
 use App\Models\Transaction;
 use App\Models\User;
+use App\Support\Barcode;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -86,6 +87,7 @@ class PosController extends Controller
 
         return Inertia::render('Pos/Index', [
             'products' => ProductResource::collection($products)->resolve($request),
+            'inactiveBarcodes' => Barcode::inactiveBarcodesForStore($user->store_id),
             'categories' => $categories,
             'customers' => $customers->map(fn (Customer $c): array => [
                 'id' => $c->id,

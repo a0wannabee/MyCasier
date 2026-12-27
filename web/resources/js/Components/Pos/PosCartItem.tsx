@@ -13,6 +13,7 @@ interface PosCartItemProps {
     product?: ProductItem;
     isMemberCustomer: boolean;
     selected: boolean;
+    flashing?: boolean;
     onSelect: () => void;
     onStepQty: (delta: number) => void;
     onSetQty: (qty: number) => void;
@@ -28,6 +29,7 @@ export function PosCartItem({
     product,
     isMemberCustomer,
     selected,
+    flashing = false,
     onSelect,
     onStepQty,
     onSetQty,
@@ -59,10 +61,12 @@ export function PosCartItem({
         <div
             onClick={onSelect}
             className={cn(
-                'rounded-2xl border p-3 transition-all',
-                selected
-                    ? 'border-primary/45 bg-primary/[0.04] ring-1 ring-primary/20'
-                    : 'border-border bg-surface-subtle/60 hover:bg-surface-subtle',
+                'rounded-2xl border p-3 transition-all duration-300',
+                flashing
+                    ? 'border-emerald-500 bg-emerald-500/14 ring-2 ring-emerald-400/50'
+                    : selected
+                      ? 'border-primary/45 bg-primary/[0.04] ring-1 ring-primary/20'
+                      : 'border-border bg-surface-subtle/60 hover:bg-surface-subtle',
                 isOverStock && 'border-rose-500/40 bg-rose-500/[0.04]',
             )}
         >

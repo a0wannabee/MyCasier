@@ -21,6 +21,7 @@ use App\Services\LocalExcelFallbackParser;
 use App\Services\ReceiptVisionService;
 use App\Services\RustEngineClient;
 use App\Services\SimpleXlsxWriter;
+use App\Support\Barcode;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -28,6 +29,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -93,6 +95,7 @@ class StockInController extends Controller
 
         return Inertia::render('Inventory/StockIn', [
             'products' => ProductResource::collection($products)->resolve($request),
+            'inactiveBarcodes' => Barcode::inactiveBarcodesForStore($user->store_id),
             'categories' => Category::query()->orderBy('sort_order')->orderBy('name')->get(['id', 'name']),
             'suppliers' => Supplier::query()->orderBy('name')->get(['id', 'name', 'phone']),
             'units' => Unit::query()->orderBy('code')->get(['id', 'code', 'name', 'allow_decimal']),
@@ -185,25 +188,41 @@ class StockInController extends Controller
             ->keyBy('alias_normalized');
 
         $matchRow = function (array $row) use ($products, $aliases): array {
-            $skuOrBarcode = strtolower(trim((string) ($row['sku_or_barcode'] ?? '')));
+            $rawSkuOrBarcode = trim((string) ($row['sku_or_barcode'] ?? ''));
+            $skuLower = strtolower($rawSkuOrBarcode);
+            $normalizedBarcode = Barcode::normalize($rawSkuOrBarcode);
             $rawName = trim((string) ($row['product_name'] ?? ''));
             $normalizedNeedle = ProductAlias::normalize($rawName);
             $unitCode = strtolower(trim((string) ($row['unit_code'] ?? 'pcs')));
 
             $matchedProduct = null;
             $matchedUnit = null;
+            $barcodeMatchedUnit = null;
 
-            // 1. Exact SKU or Barcode match
-            if ($skuOrBarcode !== '') {
-                $matchedProduct = $products->first(function (Product $p) use ($skuOrBarcode): bool {
-                    if (strtolower($p->sku) === $skuOrBarcode) {
-                        return true;
+            // 1. Exact SKU or Normalized Barcode match (preserving exact unit matched by barcode!)
+            if ($rawSkuOrBarcode !== '') {
+                foreach ($products as $p) {
+                    if (strtolower($p->sku) === $skuLower) {
+                        $matchedProduct = $p;
+                        break;
                     }
 
-                    return $p->productUnits->contains(
-                        fn ($pu) => $pu->barcode !== null && strtolower($pu->barcode) === $skuOrBarcode
-                    );
-                });
+                    $unitHit = $p->productUnits->first(function ($pu) use ($normalizedBarcode, $skuLower): bool {
+                        if ($pu->barcode === null) {
+                            return false;
+                        }
+                        $puNorm = Barcode::normalize($pu->barcode) ?? $pu->barcode;
+
+                        return ($normalizedBarcode !== null && $puNorm === $normalizedBarcode)
+                            || strtolower($pu->barcode) === $skuLower;
+                    });
+
+                    if ($unitHit !== null) {
+                        $matchedProduct = $p;
+                        $barcodeMatchedUnit = $unitHit;
+                        break;
+                    }
+                }
             }
 
             // 2. Exact normalized product name match
@@ -235,9 +254,11 @@ class StockInController extends Controller
             }
 
             if ($matchedProduct) {
-                $matchedUnit = $matchedProduct->productUnits->first(
-                    fn ($pu): bool => strtolower((string) $pu->unit?->code) === $unitCode
-                ) ?? $matchedProduct->productUnits->firstWhere('is_base', true);
+                $matchedUnit = $barcodeMatchedUnit
+                    ?? $matchedProduct->productUnits->first(
+                        fn ($pu): bool => strtolower((string) $pu->unit?->code) === $unitCode
+                    )
+                    ?? $matchedProduct->productUnits->firstWhere('is_base', true);
             }
 
             return [
@@ -321,6 +342,9 @@ class StockInController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:200'],
             'sku' => ['nullable', 'string', 'max:60', Rule::unique('products', 'sku')->where('store_id', $storeId)],
+            'barcode' => ['nullable', 'string', 'max:80'],
+            'packaging_barcode' => ['nullable', 'string', 'max:80'],
+            'release_inactive_conflict' => ['nullable', 'boolean'],
             'category_id' => ['nullable', 'integer', Rule::exists('categories', 'id')->where('store_id', $storeId)],
             'base_unit_id' => ['required', 'integer', Rule::exists('units', 'id')->where('store_id', $storeId)],
             'base_sell_price' => ['required', 'numeric', 'min:0'],
@@ -329,7 +353,35 @@ class StockInController extends Controller
             'packaging_sell_price' => ['nullable', 'numeric', 'min:0'],
         ]);
 
-        $product = DB::transaction(function () use ($validated, $user, $storeId, $request): Product {
+        $baseBarcode = Barcode::normalize($validated['barcode'] ?? null);
+        $packBarcode = Barcode::normalize($validated['packaging_barcode'] ?? null);
+        if ($baseBarcode !== null && $packBarcode !== null && $baseBarcode === $packBarcode) {
+            throw ValidationException::withMessages([
+                'packaging_barcode' => 'Barcode satuan kemasan tidak boleh sama dengan barcode satuan dasar.',
+            ]);
+        }
+
+        $product = DB::transaction(function () use ($validated, $baseBarcode, $packBarcode, $user, $storeId, $request): Product {
+            foreach (array_filter([$baseBarcode, $packBarcode]) as $candidateBarcode) {
+                $conflict = ProductUnit::query()
+                    ->with(['product', 'unit'])
+                    ->where('store_id', $storeId)
+                    ->where('barcode', $candidateBarcode)
+                    ->lockForUpdate()
+                    ->first();
+
+                if ($conflict !== null) {
+                    if ($conflict->product?->is_active) {
+                        $ownerName = $conflict->product->name;
+                        $ownerUnit = $conflict->unit?->name ?? $conflict->unit?->code ?? 'Satuan';
+                        throw ValidationException::withMessages([
+                            'barcode' => "Barcode ini sudah dipakai oleh {$ownerName} ({$ownerUnit}).",
+                        ]);
+                    }
+                    $conflict->update(['barcode' => null]);
+                }
+            }
+
             $sku = ! empty($validated['sku'])
                 ? strtoupper(trim((string) $validated['sku']))
                 : 'PRD-'.strtoupper(Str::random(6));
@@ -355,7 +407,7 @@ class StockInController extends Controller
                 'unit_id' => (int) $validated['base_unit_id'],
                 'is_base' => true,
                 'conversion_factor' => '1.0000',
-                'barcode' => null,
+                'barcode' => $baseBarcode,
                 'sell_price' => (string) $validated['base_sell_price'],
                 'is_default_pos_unit' => true,
             ]);
@@ -371,7 +423,7 @@ class StockInController extends Controller
                     'unit_id' => (int) $validated['packaging_unit_id'],
                     'is_base' => false,
                     'conversion_factor' => (string) $validated['packaging_conversion'],
-                    'barcode' => null,
+                    'barcode' => $packBarcode,
                     'sell_price' => (string) ($validated['packaging_sell_price'] ?? 0),
                     'is_default_pos_unit' => false,
                 ]);
@@ -408,6 +460,7 @@ class StockInController extends Controller
             'items' => ['required', 'array', 'min:1', 'max:100'],
             'items.*.name' => ['required', 'string', 'max:200'],
             'items.*.sku' => ['nullable', 'string', 'max:60'],
+            'items.*.barcode' => ['nullable', 'string', 'max:80'],
             'items.*.unit_code' => ['nullable', 'string', 'max:20'],
             'items.*.conversion_factor' => ['nullable', 'numeric', 'gt:0'],
             'items.*.unit_buy_price' => ['nullable', 'numeric', 'min:0'],
@@ -497,18 +550,41 @@ class StockInController extends Controller
                     'is_active' => true,
                 ]);
 
+                $itemBarcode = Barcode::normalize($item['barcode'] ?? null);
+                if ($itemBarcode !== null) {
+                    $existingBarcodeUnit = ProductUnit::query()
+                        ->with('product')
+                        ->where('store_id', $storeId)
+                        ->where('barcode', $itemBarcode)
+                        ->lockForUpdate()
+                        ->first();
+
+                    if ($existingBarcodeUnit !== null) {
+                        if ($existingBarcodeUnit->product?->is_active) {
+                            $itemBarcode = null;
+                        } else {
+                            $existingBarcodeUnit->update(['barcode' => null]);
+                        }
+                    }
+                }
+
+                $hasSeparatePack = ! $isBaseDirect
+                    && $matchedUnitModel !== null
+                    && $matchedUnitModel->id !== $baseUnitModel->id
+                    && $conv > 1.0001;
+
                 ProductUnit::query()->create([
                     'store_id' => $storeId,
                     'product_id' => $product->id,
                     'unit_id' => $baseUnitModel->id,
                     'is_base' => true,
                     'conversion_factor' => '1.0000',
-                    'barcode' => null,
+                    'barcode' => $hasSeparatePack ? null : $itemBarcode,
                     'sell_price' => number_format($baseSell, 2, '.', ''),
                     'is_default_pos_unit' => true,
                 ]);
 
-                if (! $isBaseDirect && $matchedUnitModel !== null && $matchedUnitModel->id !== $baseUnitModel->id && $conv > 1.0001) {
+                if ($hasSeparatePack) {
                     $packSell = $baseSell > 0
                         ? ceil(($baseSell * $conv * 0.96) / $roundingStep) * $roundingStep
                         : max(0.0, $unitBuy);
@@ -519,7 +595,7 @@ class StockInController extends Controller
                         'unit_id' => $matchedUnitModel->id,
                         'is_base' => false,
                         'conversion_factor' => number_format($conv, 4, '.', ''),
-                        'barcode' => null,
+                        'barcode' => $itemBarcode,
                         'sell_price' => number_format($packSell, 2, '.', ''),
                         'is_default_pos_unit' => false,
                     ]);

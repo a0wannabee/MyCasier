@@ -1,14 +1,20 @@
+import { BarcodeCameraModal } from '@/Components/Barcode/BarcodeCameraModal';
+import { UnknownBarcodeModal } from '@/Components/Barcode/UnknownBarcodeModal';
 import { AiReceiptReviewWorkspace } from '@/Components/Inventory/AiReceiptReviewWorkspace';
 import {
     StockInRowPricingConfirm,
     type StockInDraftItem,
 } from '@/Components/Inventory/StockInRowPricingConfirm';
 import { BentoCard } from '@/Components/ui/BentoCard';
+import { useBarcodeScanner } from '@/hooks/useBarcodeScanner';
 import { AppShell } from '@/Layouts/AppShell';
+import { normalizeBarcode } from '@/lib/barcode';
+import { playScanErrorBeep, playScanSuccessBeep } from '@/lib/scannerSound';
 import { cn, csrfFetch, formatCost, formatQty, formatRupiah } from '@/lib/utils';
 import type {
     AiConfigSummary,
     ExcelPreviewResponse,
+    InactiveBarcodeItem,
     ProductItem,
     RustHealthStatus,
     SharedPageProps,
@@ -21,6 +27,7 @@ import { Head, router, usePage } from '@inertiajs/react';
 import {
     AlertTriangle,
     ArrowRight,
+    Barcode,
     Camera,
     CheckCircle2,
     Download,
@@ -32,10 +39,11 @@ import {
     Sparkles,
     Upload,
 } from 'lucide-react';
-import { useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 
 interface StockInPageProps {
     products: ProductItem[];
+    inactiveBarcodes?: InactiveBarcodeItem[];
     categories: Array<{ id: number; name: string }>;
     suppliers: SupplierItem[];
     units: UnitItem[];
@@ -50,6 +58,7 @@ type StockInTab = 'manual' | 'ai' | 'excel' | 'history';
 
 export default function StockInPage({
     products: initialProducts,
+    inactiveBarcodes: initialInactiveBarcodes = [],
     categories,
     suppliers,
     units,
@@ -61,8 +70,20 @@ export default function StockInPage({
 }: StockInPageProps) {
     const { auth } = usePage<SharedPageProps>().props;
     const canViewCost = Boolean(auth.user?.canViewCost);
+    const canManageProducts = Boolean(
+        auth.permissions?.includes('products.manage'),
+    );
 
     const [catalogProducts, setCatalogProducts] = useState<ProductItem[]>(initialProducts);
+    const [inactiveBarcodes, setInactiveBarcodes] = useState<InactiveBarcodeItem[]>(
+        initialInactiveBarcodes,
+    );
+    const [cameraScannerOpen, setCameraScannerOpen] = useState(false);
+    const [lastCameraLabel, setLastCameraLabel] = useState<string | null>(null);
+    const [unknownBarcodeTarget, setUnknownBarcodeTarget] = useState<string | null>(null);
+    const [flashingLocalKey, setFlashingLocalKey] = useState<string | null>(null);
+    const [scanNotice, setScanNotice] = useState<string | null>(null);
+    const productSearchInputRef = useRef<HTMLInputElement | null>(null);
     const [activeTab, setActiveTab] = useState<StockInTab>('manual');
     const [sourceType, setSourceType] = useState<'manual' | 'excel' | 'ai_receipt'>('manual');
     const [sourceFilePath, setSourceFilePath] = useState<string | null>(null);
@@ -101,6 +122,52 @@ export default function StockInPage({
         return map;
     }, [catalogProducts]);
 
+    const barcodeLookupMap = useMemo(() => {
+        const map = new Map<
+            string,
+            { product: ProductItem; unitId: number; unitCode: string }
+        >();
+        for (const p of catalogProducts) {
+            for (const u of p.units) {
+                if (!u.barcode || !u.id) continue;
+                const norm = normalizeBarcode(u.barcode);
+                if (norm) {
+                    map.set(norm, {
+                        product: p,
+                        unitId: u.id,
+                        unitCode: u.unit_code ?? 'pcs',
+                    });
+                }
+            }
+        }
+        return map;
+    }, [catalogProducts]);
+
+    const inactiveBarcodeMap = useMemo(() => {
+        const map = new Map<string, InactiveBarcodeItem>();
+        for (const ib of inactiveBarcodes) {
+            const norm = normalizeBarcode(ib.barcode);
+            if (norm) {
+                map.set(norm, ib);
+            }
+        }
+        return map;
+    }, [inactiveBarcodes]);
+
+    const flashDraftRow = (localKey: string) => {
+        setFlashingLocalKey(localKey);
+        window.setTimeout(() => {
+            setFlashingLocalKey((prev) => (prev === localKey ? null : prev));
+        }, 750);
+    };
+
+    const showScanNotice = (msg: string) => {
+        setScanNotice(msg);
+        window.setTimeout(() => {
+            setScanNotice((prev) => (prev === msg ? null : prev));
+        }, 3200);
+    };
+
     const recentBaseBuyByProduct = useMemo(() => {
         const map = new Map<number, number>();
         for (const rec of recentReceipts) {
@@ -131,35 +198,119 @@ export default function StockInPage({
             .slice(0, 10);
     }, [catalogProducts, productSearch]);
 
-    const addProductToDraft = (product: ProductItem) => {
-        const defaultBuyUnit =
+    const addProductToDraft = (
+        product: ProductItem,
+        preferredUnitId?: number,
+        options?: { incrementIfExists?: boolean; focusBuyPrice?: boolean },
+    ) => {
+        const targetUnit =
+            (preferredUnitId
+                ? product.units.find((u) => u.id === preferredUnitId)
+                : null) ??
             product.units.find((u) => !u.is_base) ??
             product.units.find((u) => u.is_base) ??
             product.units[0];
         const baseUnit = product.units.find((u) => u.is_base) ?? product.units[0];
 
-        if (!defaultBuyUnit || !baseUnit) {
+        if (!targetUnit || !baseUnit) {
             return;
         }
 
+        const targetUnitId = targetUnit.id ?? 0;
+
+        if (options?.incrementIfExists) {
+            const existingRow = draftItems.find(
+                (row) =>
+                    row.product_id === product.id &&
+                    row.product_unit_id === targetUnitId,
+            );
+            if (existingRow) {
+                const nextQty = (Number(existingRow.qty_input) || 0) + 1;
+                setDraftItems((prev) =>
+                    prev.map((row) =>
+                        row.localKey === existingRow.localKey
+                            ? { ...row, qty_input: String(nextQty) }
+                            : row,
+                    ),
+                );
+                flashDraftRow(existingRow.localKey);
+                setProductSearch('');
+                return;
+            }
+        }
+
+        const newLocalKey = `${product.id}-${Date.now()}-${Math.random()}`;
         const newItem: StockInDraftItem = {
-            localKey: `${product.id}-${Date.now()}-${Math.random()}`,
+            localKey: newLocalKey,
             product_id: product.id,
-            product_unit_id: defaultBuyUnit.id ?? 0,
+            product_unit_id: targetUnitId,
             qty_input: '1',
-            conversion_factor: defaultBuyUnit.is_base
+            conversion_factor: targetUnit.is_base
                 ? '1'
-                : String(Number(defaultBuyUnit.conversion_factor)),
+                : String(Number(targetUnit.conversion_factor)),
             save_conversion_as_default: false,
             unit_buy_price: '',
             line_discount: '0',
             confirmed_base_sell_price: String(Number(baseUnit.sell_price)),
-            confirmed_packaging_sell_price: String(Number(defaultBuyUnit.sell_price)),
+            confirmed_packaging_sell_price: String(Number(targetUnit.sell_price)),
         };
 
         setDraftItems((prev) => [...prev, newItem]);
+        flashDraftRow(newLocalKey);
         setProductSearch('');
+
+        if (options?.focusBuyPrice) {
+            window.requestAnimationFrame(() => {
+                window.setTimeout(() => {
+                    const el = document.querySelector<HTMLInputElement>(
+                        `[data-buy-price-input="${newLocalKey}"]`,
+                    );
+                    el?.focus();
+                }, 40);
+            });
+        }
     };
+
+    const handleResolvedStockInBarcode = (rawOrNormalized: string) => {
+        const norm = normalizeBarcode(rawOrNormalized);
+        if (!norm) {
+            return;
+        }
+
+        const hit = barcodeLookupMap.get(norm);
+        if (hit) {
+            const alreadyInDraft = draftItems.some(
+                (r) =>
+                    r.product_id === hit.product.id &&
+                    r.product_unit_id === hit.unitId,
+            );
+            addProductToDraft(hit.product, hit.unitId, {
+                incrementIfExists: true,
+                focusBuyPrice: !alreadyInDraft && !cameraScannerOpen,
+            });
+            playScanSuccessBeep();
+            const label = alreadyInDraft
+                ? `+1 ${hit.product.name} (${hit.unitCode})`
+                : `${hit.product.name} (${hit.unitCode}) masuk nota`;
+            setLastCameraLabel(label);
+            showScanNotice(label);
+            return;
+        }
+
+        playScanErrorBeep();
+        setCameraScannerOpen(false);
+        setUnknownBarcodeTarget(norm);
+    };
+
+    useBarcodeScanner({
+        enabled:
+            activeTab === 'manual' &&
+            !cameraScannerOpen &&
+            unknownBarcodeTarget === null,
+        allowInElement: productSearchInputRef.current,
+        onClearAllowedElement: () => setProductSearch(''),
+        onScan: (normalizedCode) => handleResolvedStockInBarcode(normalizedCode),
+    });
 
     const handleQuickCreateFromManualSearch = async () => {
         const cleanName = productSearch.trim();
@@ -575,18 +726,70 @@ export default function StockInPage({
                         </div>
                     </BentoCard>
 
-                    {/* Quick Product Picker */}
+                    {/* Quick Product Picker + Barcode / Camera Scanner */}
                     <BentoCard className="p-5">
+                        {scanNotice && (
+                            <div className="mb-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                                {scanNotice}
+                            </div>
+                        )}
                         <div className="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                            <div className="relative flex-1">
-                                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                                <input
-                                    type="text"
-                                    value={productSearch}
-                                    onChange={(e) => setProductSearch(e.target.value)}
-                                    placeholder="Cari & klik produk untuk menambahkan ke daftar nota..."
-                                    className="h-11 w-full rounded-[14px] border border-border bg-surface-subtle pl-10 pr-4 text-sm outline-none focus:border-primary focus:bg-card"
-                                />
+                            <div className="flex flex-1 items-center gap-2">
+                                <div className="relative flex-1">
+                                    <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                                    <input
+                                        ref={productSearchInputRef}
+                                        type="text"
+                                        value={productSearch}
+                                        onChange={(e) => setProductSearch(e.target.value)}
+                                        onKeyDown={(e) => {
+                                            if (e.key === 'Enter') {
+                                                const raw = productSearch.trim();
+                                                if (!raw) return;
+                                                e.preventDefault();
+                                                const norm = normalizeBarcode(raw);
+                                                if (
+                                                    norm &&
+                                                    (barcodeLookupMap.has(norm) ||
+                                                        inactiveBarcodeMap.has(norm) ||
+                                                        (/^\d{8,14}$/.test(norm) &&
+                                                            filteredProducts.length === 0))
+                                                ) {
+                                                    setProductSearch('');
+                                                    handleResolvedStockInBarcode(norm);
+                                                } else if (filteredProducts.length === 1) {
+                                                    addProductToDraft(
+                                                        filteredProducts[0],
+                                                        undefined,
+                                                        {
+                                                            incrementIfExists: true,
+                                                            focusBuyPrice: true,
+                                                        },
+                                                    );
+                                                }
+                                            }
+                                        }}
+                                        placeholder="Langsung scan barcode barang masuk, atau ketik nama / SKU..."
+                                        className="h-11 w-full rounded-[14px] border border-border bg-surface-subtle pl-10 pr-24 text-sm outline-none focus:border-primary focus:bg-card"
+                                    />
+                                    <span className="pointer-events-none absolute top-1/2 right-3 hidden -translate-y-1/2 items-center gap-1 rounded-full bg-emerald-500/12 px-2 py-0.5 font-mono text-[10px] font-bold text-emerald-700 sm:inline-flex dark:text-emerald-300">
+                                        <Barcode className="h-3 w-3" />
+                                        SIAP SCAN
+                                    </span>
+                                </div>
+
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setLastCameraLabel(null);
+                                        setCameraScannerOpen(true);
+                                    }}
+                                    title="Scan barcode barang masuk dengan kamera HP / Laptop"
+                                    className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-[14px] border border-primary/35 bg-primary/10 px-3.5 text-xs font-bold text-primary transition-colors hover:bg-primary/18"
+                                >
+                                    <Camera className="h-4 w-4" />
+                                    <span className="hidden sm:inline">Scan Kamera</span>
+                                </button>
                             </div>
                             {sourceType === 'ai_receipt' && (
                                 <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-500/12 px-3 py-1.5 text-xs font-semibold text-blue-700 dark:text-blue-300">
@@ -677,6 +880,7 @@ export default function StockInPage({
                                         item={row}
                                         product={product}
                                         index={idx}
+                                        flashing={flashingLocalKey === row.localKey}
                                         previousBaseBuyCost={
                                             product.last_buy_cost
                                                 ? Number(product.last_buy_cost)
@@ -1073,6 +1277,95 @@ export default function StockInPage({
                     </BentoCard>
                 </div>
             )}
+
+            {/* CONTINUOUS 1D CAMERA SCANNER FOR STOCK-IN */}
+            <BarcodeCameraModal
+                open={cameraScannerOpen}
+                mode="continuous"
+                title="Scan Kamera Barang Masuk"
+                lastResolvedLabel={lastCameraLabel}
+                onDetected={(code) => handleResolvedStockInBarcode(code)}
+                onClose={() => setCameraScannerOpen(false)}
+            />
+
+            {/* UNKNOWN / INACTIVE BARCODE LINK OR QUICK-CREATE MODAL */}
+            <UnknownBarcodeModal
+                open={unknownBarcodeTarget !== null}
+                scannedBarcode={unknownBarcodeTarget}
+                context="stock_in"
+                products={catalogProducts}
+                inactiveHit={
+                    unknownBarcodeTarget
+                        ? (inactiveBarcodeMap.get(unknownBarcodeTarget) ?? null)
+                        : null
+                }
+                canManageProducts={canManageProducts}
+                categories={categories}
+                units={units}
+                onClose={() => setUnknownBarcodeTarget(null)}
+                onProductLinked={(updatedProd, targetUnitId, releasedBarcode) => {
+                    setCatalogProducts((prev) =>
+                        prev.map((p) => (p.id === updatedProd.id ? updatedProd : p)),
+                    );
+                    if (releasedBarcode) {
+                        setInactiveBarcodes((prev) =>
+                            prev.filter(
+                                (ib) =>
+                                    normalizeBarcode(ib.barcode) !==
+                                    normalizeBarcode(releasedBarcode),
+                            ),
+                        );
+                    }
+                    setUnknownBarcodeTarget(null);
+                    addProductToDraft(updatedProd, targetUnitId, {
+                        incrementIfExists: true,
+                        focusBuyPrice: true,
+                    });
+                    playScanSuccessBeep();
+                    showScanNotice(
+                        `Barcode ditautkan ke ${updatedProd.name} & ditambahkan ke nota.`,
+                    );
+                }}
+                onProductReactivated={(reactivatedProd, targetUnitId, reactivatedBarcode) => {
+                    setCatalogProducts((prev) => {
+                        const exists = prev.some((p) => p.id === reactivatedProd.id);
+                        return exists
+                            ? prev.map((p) =>
+                                  p.id === reactivatedProd.id ? reactivatedProd : p,
+                              )
+                            : [reactivatedProd, ...prev];
+                    });
+                    setInactiveBarcodes((prev) =>
+                        prev.filter(
+                            (ib) =>
+                                ib.product_id !== reactivatedProd.id &&
+                                normalizeBarcode(ib.barcode) !==
+                                    normalizeBarcode(reactivatedBarcode),
+                        ),
+                    );
+                    setUnknownBarcodeTarget(null);
+                    addProductToDraft(reactivatedProd, targetUnitId, {
+                        incrementIfExists: true,
+                        focusBuyPrice: true,
+                    });
+                    playScanSuccessBeep();
+                    showScanNotice(
+                        `"${reactivatedProd.name}" diaktifkan kembali & masuk ke daftar nota.`,
+                    );
+                }}
+                onProductQuickCreated={(createdProd, targetUnitId) => {
+                    setCatalogProducts((prev) => [createdProd, ...prev]);
+                    setUnknownBarcodeTarget(null);
+                    addProductToDraft(createdProd, targetUnitId || undefined, {
+                        incrementIfExists: false,
+                        focusBuyPrice: true,
+                    });
+                    playScanSuccessBeep();
+                    showScanNotice(
+                        `Produk baru "${createdProd.name}" dibuat & ditambahkan ke nota.`,
+                    );
+                }}
+            />
         </AppShell>
     );
 }

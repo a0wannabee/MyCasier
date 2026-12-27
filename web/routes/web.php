@@ -34,6 +34,14 @@ Route::middleware('auth')->group(function (): void {
     Route::get('/', [OverviewController::class, 'index'])->name('overview');
     Route::get('/api/system/rust-health', [OverviewController::class, 'rustHealth'])->name('system.rust-health');
 
+    // Barcode linking, reactivation, & internal EAN-13 generation (authorizes products.manage or Manager PIN)
+    Route::post('/products/units/{productUnit}/link-barcode', [ProductController::class, 'linkBarcode'])
+        ->name('products.units.link-barcode');
+    Route::post('/products/{product}/reactivate', [ProductController::class, 'reactivate'])
+        ->name('products.reactivate');
+    Route::post('/products/generate-internal-barcode', [ProductController::class, 'generateInternalBarcode'])
+        ->name('products.generate-internal-barcode');
+
     // Catalog & Multi-Unit Management (Day 2)
     Route::middleware('permission:products.manage')->group(function (): void {
         Route::get('/products', [ProductController::class, 'index'])->name('products');
