@@ -38,21 +38,42 @@ class CommitStockReceiptAction
             $timezone = $actor->store?->timezone ?? 'Asia/Jakarta';
             $receiptNumber = $this->generateReceiptNumber($storeId, $timezone);
 
+            $invoiceDate = (string) ($payload['invoice_date'] ?? now($timezone)->toDateString());
+            $arrivedDate = ! empty($payload['arrived_date']) ? (string) $payload['arrived_date'] : $invoiceDate;
+            $paymentMethod = ($payload['payment_method'] ?? 'cash') === 'credit' ? 'credit' : 'cash';
+            $dueDate = $paymentMethod === 'credit' && ! empty($payload['due_date'])
+                ? (string) $payload['due_date']
+                : null;
+
+            if ($paymentMethod === 'credit' && $dueDate === null) {
+                throw ValidationException::withMessages([
+                    'due_date' => 'Tanggal jatuh tempo wajib diisi untuk pembelian dengan metode Kredit.',
+                ]);
+            }
+
+            $committedAt = now();
+
             $receipt = StockReceipt::query()->create([
                 'store_id' => $storeId,
                 'receipt_number' => $receiptNumber,
                 'source_type' => $payload['source_type'] ?? 'manual',
                 'supplier_id' => $payload['supplier_id'] ?? null,
                 'supplier_invoice_no' => $payload['supplier_invoice_no'] ?? null,
-                'invoice_date' => $payload['invoice_date'] ?? now($timezone)->toDateString(),
+                'invoice_date' => $invoiceDate,
+                'arrived_date' => $arrivedDate,
+                'payment_method' => $paymentMethod,
+                'due_date' => $dueDate,
+                'payment_status' => $paymentMethod === 'credit' ? 'unpaid' : 'paid',
                 'status' => 'committed',
                 'has_price_or_cost_alert' => false,
                 'source_file_path' => $payload['source_file_path'] ?? null,
                 'ai_raw_extraction' => $payload['ai_raw_extraction'] ?? null,
                 'total_amount' => '0.00',
+                'paid_amount' => '0.00',
                 'notes' => $payload['notes'] ?? null,
                 'created_by' => $actor->id,
-                'committed_at' => now(),
+                'committed_at' => $committedAt,
+                'paid_at' => $paymentMethod === 'cash' ? $committedAt : null,
             ]);
 
             $grandTotal = BigDecimal::zero()->toScale(2);
@@ -333,8 +354,13 @@ class CommitStockReceiptAction
                 $grandTotal = $grandTotal->plus($subtotal)->toScale(2, RoundingMode::HALF_UP);
             }
 
+            $isCashOrZero = $paymentMethod === 'cash' || $grandTotal->isZero();
+
             $receipt->update([
                 'total_amount' => (string) $grandTotal,
+                'paid_amount' => $isCashOrZero ? (string) $grandTotal : '0.00',
+                'payment_status' => $isCashOrZero ? 'paid' : 'unpaid',
+                'paid_at' => $isCashOrZero ? $committedAt : null,
                 'has_price_or_cost_alert' => $hasAlert,
             ]);
 
@@ -347,6 +373,9 @@ class CommitStockReceiptAction
                 newValues: [
                     'receipt_number' => $receipt->receipt_number,
                     'source_type' => $receipt->source_type,
+                    'payment_method' => $paymentMethod,
+                    'due_date' => $dueDate,
+                    'arrived_date' => $arrivedDate,
                     'items_count' => count($payload['items']),
                     'total_amount' => (string) $grandTotal,
                     'has_price_or_cost_alert' => $hasAlert,

@@ -115,6 +115,9 @@ Route::middleware('auth')->group(function (): void {
         Route::post('/finance/qris-reconciliations', [FinanceController::class, 'storeQrisReconciliation'])
             ->middleware('permission:finance.reconcile_qris')
             ->name('finance.qris.store');
+        Route::post('/finance/payables/{stockReceipt}/pay', [FinanceController::class, 'payPayable'])
+            ->middleware('permission:finance.manage_expenses')
+            ->name('finance.payables.pay');
     });
 
     // Public-to-authenticated QRIS static image stream (usable by POS cashiers)

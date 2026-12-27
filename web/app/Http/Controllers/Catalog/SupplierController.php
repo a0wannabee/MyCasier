@@ -18,6 +18,8 @@ class SupplierController extends Controller
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:150'],
+            'pic_name' => ['nullable', 'string', 'max:120'],
+            'products_supplied' => ['nullable', 'string', 'max:1000'],
             'phone' => ['nullable', 'string', 'max:30'],
             'address' => ['nullable', 'string'],
             'notes' => ['nullable', 'string'],
@@ -26,9 +28,11 @@ class SupplierController extends Controller
         $supplier = Supplier::query()->create([
             'store_id' => $user->store_id,
             'name' => trim($validated['name']),
-            'phone' => $validated['phone'] ?? null,
-            'address' => $validated['address'] ?? null,
-            'notes' => $validated['notes'] ?? null,
+            'pic_name' => isset($validated['pic_name']) && trim($validated['pic_name']) !== '' ? trim($validated['pic_name']) : null,
+            'products_supplied' => isset($validated['products_supplied']) && trim($validated['products_supplied']) !== '' ? trim($validated['products_supplied']) : null,
+            'phone' => isset($validated['phone']) && trim($validated['phone']) !== '' ? trim($validated['phone']) : null,
+            'address' => isset($validated['address']) && trim($validated['address']) !== '' ? trim($validated['address']) : null,
+            'notes' => isset($validated['notes']) && trim($validated['notes']) !== '' ? trim($validated['notes']) : null,
         ]);
 
         AuditLog::record(
@@ -51,6 +55,8 @@ class SupplierController extends Controller
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:150'],
+            'pic_name' => ['nullable', 'string', 'max:120'],
+            'products_supplied' => ['nullable', 'string', 'max:1000'],
             'phone' => ['nullable', 'string', 'max:30'],
             'address' => ['nullable', 'string'],
             'notes' => ['nullable', 'string'],
@@ -59,9 +65,11 @@ class SupplierController extends Controller
         $old = $supplier->toArray();
         $supplier->update([
             'name' => trim($validated['name']),
-            'phone' => $validated['phone'] ?? null,
-            'address' => $validated['address'] ?? null,
-            'notes' => $validated['notes'] ?? null,
+            'pic_name' => isset($validated['pic_name']) && trim($validated['pic_name']) !== '' ? trim($validated['pic_name']) : null,
+            'products_supplied' => isset($validated['products_supplied']) && trim($validated['products_supplied']) !== '' ? trim($validated['products_supplied']) : null,
+            'phone' => isset($validated['phone']) && trim($validated['phone']) !== '' ? trim($validated['phone']) : null,
+            'address' => isset($validated['address']) && trim($validated['address']) !== '' ? trim($validated['address']) : null,
+            'notes' => isset($validated['notes']) && trim($validated['notes']) !== '' ? trim($validated['notes']) : null,
         ]);
 
         AuditLog::record(

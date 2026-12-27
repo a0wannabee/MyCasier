@@ -5,6 +5,7 @@ import {
     StockInRowPricingConfirm,
     type StockInDraftItem,
 } from '@/Components/Inventory/StockInRowPricingConfirm';
+import { SupplierManagerSection } from '@/Components/Inventory/SupplierManagerSection';
 import { BentoCard } from '@/Components/ui/BentoCard';
 import { useBarcodeScanner } from '@/hooks/useBarcodeScanner';
 import { AppShell } from '@/Layouts/AppShell';
@@ -28,8 +29,11 @@ import {
     AlertTriangle,
     ArrowRight,
     Barcode,
+    Building2,
+    CalendarClock,
     Camera,
     CheckCircle2,
+    CreditCard,
     Download,
     FileSpreadsheet,
     History,
@@ -38,6 +42,7 @@ import {
     Search,
     Sparkles,
     Upload,
+    Wallet,
 } from 'lucide-react';
 import { useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 
@@ -54,7 +59,19 @@ interface StockInPageProps {
     aliasesCount: number;
 }
 
-type StockInTab = 'manual' | 'ai' | 'excel' | 'history';
+type StockInTab = 'manual' | 'suppliers' | 'ai' | 'excel' | 'history';
+
+function addDaysToIsoDate(isoDate: string, days: number): string {
+    const base = isoDate ? new Date(`${isoDate}T00:00:00`) : new Date();
+    if (Number.isNaN(base.getTime())) {
+        return new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+    }
+    base.setDate(base.getDate() + days);
+    const y = base.getFullYear();
+    const m = String(base.getMonth() + 1).padStart(2, '0');
+    const d = String(base.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+}
 
 export default function StockInPage({
     products: initialProducts,
@@ -93,6 +110,9 @@ export default function StockInPage({
     );
     const [supplierInvoiceNo, setSupplierInvoiceNo] = useState('');
     const [invoiceDate, setInvoiceDate] = useState(() => new Date().toISOString().slice(0, 10));
+    const [arrivedDate, setArrivedDate] = useState(() => new Date().toISOString().slice(0, 10));
+    const [paymentMethod, setPaymentMethod] = useState<'cash' | 'credit'>('cash');
+    const [dueDate, setDueDate] = useState('');
     const [notes, setNotes] = useState('');
     const [productSearch, setProductSearch] = useState('');
 
@@ -365,6 +385,13 @@ export default function StockInPage({
             return;
         }
 
+        if (paymentMethod === 'credit' && !dueDate) {
+            setServerErrors({
+                due_date: 'Tanggal jatuh tempo wajib diisi untuk pembelian Kredit.',
+            });
+            return;
+        }
+
         setSubmitting(true);
         setServerErrors({});
 
@@ -410,6 +437,9 @@ export default function StockInPage({
                 supplier_id: supplierId ? Number(supplierId) : null,
                 supplier_invoice_no: supplierInvoiceNo || null,
                 invoice_date: invoiceDate,
+                arrived_date: arrivedDate || invoiceDate,
+                payment_method: paymentMethod,
+                due_date: paymentMethod === 'credit' ? dueDate : null,
                 notes: notes || null,
                 source_file_path: sourceFilePath,
                 ai_raw_extraction: aiRawExtraction,
@@ -419,6 +449,8 @@ export default function StockInPage({
                 onSuccess: () => {
                     setDraftItems([]);
                     setSupplierInvoiceNo('');
+                    setPaymentMethod('cash');
+                    setDueDate('');
                     setNotes('');
                     setSourceType('manual');
                     setSourceFilePath(null);
@@ -600,11 +632,10 @@ export default function StockInPage({
             <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                     <h1 className="text-[28px] font-medium tracking-[-0.03em] text-foreground md:text-[32px]">
-                        Stok Masuk & Harga Jual
+                        Siklus Pembelian & Stok Masuk
                     </h1>
                     <p className="mt-0.5 text-sm text-muted-foreground">
-                        Input stok manual atau Excel/CSV, konfirmasi isi per dus/pack, dan
-                        konfirmasi harga jual langsung aktif di kasir.
+                        Kelola daftar supplier, input pembelian cash atau kredit (jatuh tempo), konfirmasi isi kemasan, dan harga jual.
                     </p>
                 </div>
 
@@ -629,8 +660,13 @@ export default function StockInPage({
                 {[
                     {
                         key: 'manual' as const,
-                        label: `Input & Konfirmasi (${draftItems.length})`,
+                        label: `Input Pembelian (${draftItems.length})`,
                         icon: PackagePlus,
+                    },
+                    {
+                        key: 'suppliers' as const,
+                        label: `Daftar Supplier (${suppliers.length})`,
+                        icon: Building2,
                     },
                     { key: 'ai' as const, label: 'Foto Nota AI', icon: Camera },
                     { key: 'excel' as const, label: 'Import Excel / CSV', icon: FileSpreadsheet },
@@ -664,63 +700,206 @@ export default function StockInPage({
             {/* TAB 1: MANUAL STOCK-IN & REVIEW */}
             {activeTab === 'manual' && (
                 <form onSubmit={handleSubmitStockIn} className="space-y-4">
-                    {/* Receipt Header Info */}
+                    {/* Receipt Header Info: Purchase Dates, Supplier, Arrival Date, Cash/Credit & Due Date */}
                     <BentoCard className="p-5">
                         <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
                             <div>
-                                <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                                    Supplier
-                                </label>
+                                <div className="mb-1 flex items-center justify-between gap-2">
+                                    <label
+                                        htmlFor="purchase-supplier"
+                                        className="block text-xs font-medium text-muted-foreground"
+                                    >
+                                        Nama Supplier
+                                    </label>
+                                    <button
+                                        type="button"
+                                        onClick={() => setActiveTab('suppliers')}
+                                        className="text-[11px] font-semibold text-primary hover:underline"
+                                    >
+                                        + Kelola Supplier
+                                    </button>
+                                </div>
                                 <select
+                                    id="purchase-supplier"
                                     value={supplierId}
                                     onChange={(e) => setSupplierId(e.target.value)}
-                                    className="h-11 w-full rounded-[14px] border border-border bg-surface-subtle px-3 text-sm outline-none focus:border-primary"
+                                    className="h-11 w-full rounded-[14px] border border-border bg-surface-subtle px-3 text-sm text-foreground focus:border-primary"
                                 >
                                     <option value="">Umum / Tanpa Supplier</option>
                                     {suppliers.map((s) => (
                                         <option key={s.id} value={s.id}>
                                             {s.name}
+                                            {s.pic_name ? ` (PIC: ${s.pic_name})` : ''}
                                         </option>
                                     ))}
                                 </select>
                             </div>
 
                             <div>
-                                <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                                    Nomor Nota Supplier (Opsional)
+                                <label
+                                    htmlFor="purchase-invoice-date"
+                                    className="mb-1 block text-xs font-medium text-muted-foreground"
+                                >
+                                    Tanggal Pembelian
                                 </label>
                                 <input
-                                    type="text"
-                                    value={supplierInvoiceNo}
-                                    onChange={(e) => setSupplierInvoiceNo(e.target.value)}
-                                    placeholder="Misal: INV-AGEN-042"
-                                    className="h-11 w-full rounded-[14px] border border-border bg-surface-subtle px-3.5 text-sm outline-none focus:border-primary focus:bg-card"
-                                />
-                            </div>
-
-                            <div>
-                                <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                                    Tanggal Nota
-                                </label>
-                                <input
+                                    id="purchase-invoice-date"
                                     type="date"
                                     required
                                     value={invoiceDate}
                                     onChange={(e) => setInvoiceDate(e.target.value)}
-                                    className="h-11 w-full rounded-[14px] border border-border bg-surface-subtle px-3.5 text-sm outline-none focus:border-primary focus:bg-card"
+                                    className="h-11 w-full rounded-[14px] border border-border bg-surface-subtle px-3.5 text-sm text-foreground focus:border-primary focus:bg-card"
                                 />
                             </div>
 
                             <div>
-                                <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                                    Catatan Penerimaan
+                                <label
+                                    htmlFor="purchase-arrived-date"
+                                    className="mb-1 block text-xs font-medium text-muted-foreground"
+                                >
+                                    Tanggal Barang Tiba di Toko
                                 </label>
                                 <input
+                                    id="purchase-arrived-date"
+                                    type="date"
+                                    required
+                                    value={arrivedDate}
+                                    onChange={(e) => setArrivedDate(e.target.value)}
+                                    className="h-11 w-full rounded-[14px] border border-border bg-surface-subtle px-3.5 text-sm text-foreground focus:border-primary focus:bg-card"
+                                />
+                            </div>
+
+                            <div>
+                                <label
+                                    htmlFor="purchase-invoice-no"
+                                    className="mb-1 block text-xs font-medium text-muted-foreground"
+                                >
+                                    Nomor Nota Supplier (Opsional)
+                                </label>
+                                <input
+                                    id="purchase-invoice-no"
+                                    type="text"
+                                    value={supplierInvoiceNo}
+                                    onChange={(e) => setSupplierInvoiceNo(e.target.value)}
+                                    placeholder="Misal: INV-AGEN-042"
+                                    className="h-11 w-full rounded-[14px] border border-border bg-surface-subtle px-3.5 text-sm text-foreground focus:border-primary focus:bg-card"
+                                />
+                            </div>
+                        </div>
+
+                        {/* Payment Method (Cash vs Kredit) + Due Date + Notes */}
+                        <div className="mt-4 grid grid-cols-1 gap-3.5 border-t border-border pt-4 sm:grid-cols-2 lg:grid-cols-12">
+                            <div className="lg:col-span-4">
+                                <span className="mb-1.5 block text-xs font-medium text-muted-foreground">
+                                    Metode Pembayaran Pembelian
+                                </span>
+                                <div className="grid grid-cols-2 gap-1.5 rounded-[14px] border border-border bg-surface-subtle p-1">
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setPaymentMethod('cash');
+                                            setDueDate('');
+                                            setServerErrors((prev) => {
+                                                const copy = { ...prev };
+                                                delete copy.due_date;
+                                                return copy;
+                                            });
+                                        }}
+                                        className={cn(
+                                            'inline-flex h-9 items-center justify-center gap-1.5 rounded-[10px] text-xs font-semibold transition-all',
+                                            paymentMethod === 'cash'
+                                                ? 'bg-emerald-600 text-white shadow-2xs'
+                                                : 'text-muted-foreground hover:text-foreground',
+                                        )}
+                                    >
+                                        <Wallet className="h-3.5 w-3.5" aria-hidden="true" />
+                                        <span>Cash (Lunas)</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setPaymentMethod('credit');
+                                            if (!dueDate) {
+                                                setDueDate(addDaysToIsoDate(invoiceDate, 14));
+                                            }
+                                        }}
+                                        className={cn(
+                                            'inline-flex h-9 items-center justify-center gap-1.5 rounded-[10px] text-xs font-semibold transition-all',
+                                            paymentMethod === 'credit'
+                                                ? 'bg-amber-600 text-white shadow-2xs'
+                                                : 'text-muted-foreground hover:text-foreground',
+                                        )}
+                                    >
+                                        <CreditCard className="h-3.5 w-3.5" aria-hidden="true" />
+                                        <span>Kredit (Tempo)</span>
+                                    </button>
+                                </div>
+                            </div>
+
+                            {paymentMethod === 'credit' && (
+                                <div className="lg:col-span-4">
+                                    <div className="mb-1 flex items-center justify-between gap-1">
+                                        <label
+                                            htmlFor="purchase-due-date"
+                                            className="inline-flex items-center gap-1 text-xs font-semibold text-amber-800 dark:text-amber-300"
+                                        >
+                                            <CalendarClock
+                                                className="h-3.5 w-3.5"
+                                                aria-hidden="true"
+                                            />
+                                            <span>Tanggal Jatuh Tempo (Wajib)</span>
+                                        </label>
+                                        <div className="flex items-center gap-1">
+                                            {[7, 14, 30].map((d) => (
+                                                <button
+                                                    key={d}
+                                                    type="button"
+                                                    onClick={() =>
+                                                        setDueDate(addDaysToIsoDate(invoiceDate, d))
+                                                    }
+                                                    className="rounded-md border border-amber-500/35 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-800 hover:bg-amber-500/20 dark:text-amber-200"
+                                                >
+                                                    +{d}h
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                    <input
+                                        id="purchase-due-date"
+                                        type="date"
+                                        required
+                                        value={dueDate}
+                                        onChange={(e) => setDueDate(e.target.value)}
+                                        className="h-11 w-full rounded-[14px] border border-amber-500/50 bg-amber-500/[0.06] px-3.5 text-sm font-semibold text-foreground focus:border-primary focus:bg-card"
+                                    />
+                                    {serverErrors.due_date && (
+                                        <p className="mt-1 text-xs font-medium text-rose-600">
+                                            {serverErrors.due_date}
+                                        </p>
+                                    )}
+                                </div>
+                            )}
+
+                            <div
+                                className={
+                                    paymentMethod === 'credit'
+                                        ? 'lg:col-span-4'
+                                        : 'lg:col-span-8'
+                                }
+                            >
+                                <label
+                                    htmlFor="purchase-notes"
+                                    className="mb-1 block text-xs font-medium text-muted-foreground"
+                                >
+                                    Catatan Pembelian / Pengiriman
+                                </label>
+                                <input
+                                    id="purchase-notes"
                                     type="text"
                                     value={notes}
                                     onChange={(e) => setNotes(e.target.value)}
                                     placeholder="Opsional..."
-                                    className="h-11 w-full rounded-[14px] border border-border bg-surface-subtle px-3.5 text-sm outline-none focus:border-primary focus:bg-card"
+                                    className="h-11 w-full rounded-[14px] border border-border bg-surface-subtle px-3.5 text-sm text-foreground focus:border-primary focus:bg-card"
                                 />
                             </div>
                         </div>
@@ -834,10 +1013,10 @@ export default function StockInPage({
                                     onClick={() => addProductToDraft(product)}
                                     className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-border bg-surface-subtle px-3.5 text-xs font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-card"
                                 >
-                                    <Plus className="h-3.5 w-3.5 text-primary" />
+                                    <Plus className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
                                     <span>{product.name}</span>
                                     <span className="font-mono text-[10px] text-muted-foreground">
-                                        ({product.base_unit?.code})
+                                        {product.sku} · {product.base_unit?.code}
                                     </span>
                                 </button>
                             ))}
@@ -920,6 +1099,14 @@ export default function StockInPage({
                         </div>
                     )}
                 </form>
+            )}
+
+            {/* TAB SUPPLIERS: COMPLETE SUPPLIER DIRECTORY */}
+            {activeTab === 'suppliers' && (
+                <SupplierManagerSection
+                    suppliers={suppliers}
+                    products={catalogProducts}
+                />
             )}
 
             {/* TAB 2: AI PHOTO RECEIPT OCR & REVIEW */}
@@ -1156,12 +1343,30 @@ export default function StockInPage({
                                     >
                                         <div className="flex flex-wrap items-start justify-between gap-2">
                                             <div>
-                                                <div className="flex items-center gap-2">
+                                                <div className="flex flex-wrap items-center gap-2">
                                                     <span className="font-mono text-sm font-semibold text-foreground">
                                                         {rec.receipt_number}
                                                     </span>
                                                     <span className="rounded-full bg-card px-2 py-0.5 text-[10px] font-medium uppercase text-muted-foreground">
                                                         {rec.source_type}
+                                                    </span>
+                                                    <span
+                                                        className={cn(
+                                                            'rounded-full px-2 py-0.5 text-[10px] font-bold uppercase',
+                                                            rec.payment_method === 'credit'
+                                                                ? rec.payment_status === 'paid'
+                                                                    ? 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
+                                                                    : 'bg-rose-500/12 text-rose-700 dark:text-rose-300'
+                                                                : 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300',
+                                                        )}
+                                                    >
+                                                        {rec.payment_method === 'credit'
+                                                            ? rec.payment_status === 'paid'
+                                                                ? 'Kredit • Lunas'
+                                                                : rec.payment_status === 'partial'
+                                                                  ? 'Kredit • Cicilan'
+                                                                  : 'Kredit • Utang'
+                                                            : 'Cash • Lunas'}
                                                     </span>
                                                     {rec.has_price_or_cost_alert && (
                                                         <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
@@ -1170,9 +1375,15 @@ export default function StockInPage({
                                                     )}
                                                 </div>
                                                 <p className="mt-0.5 text-xs text-muted-foreground">
-                                                    {rec.invoice_date} ·{' '}
-                                                    {rec.supplier?.name ?? 'Tanpa supplier'} · Oleh{' '}
-                                                    {rec.creator?.name ?? '—'}
+                                                    Beli: {rec.invoice_date}
+                                                    {rec.arrived_date
+                                                        ? ` · Tiba: ${rec.arrived_date}`
+                                                        : ''}
+                                                    {rec.due_date
+                                                        ? ` · Jatuh Tempo: ${rec.due_date}`
+                                                        : ''}{' '}
+                                                    · {rec.supplier?.name ?? 'Tanpa supplier'} ·
+                                                    Oleh {rec.creator?.name ?? '-'}
                                                 </p>
                                             </div>
                                             <span className="text-sm font-semibold tabular-nums text-foreground">

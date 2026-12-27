@@ -97,7 +97,9 @@ class StockInController extends Controller
             'products' => ProductResource::collection($products)->resolve($request),
             'inactiveBarcodes' => Barcode::inactiveBarcodesForStore($user->store_id),
             'categories' => Category::query()->orderBy('sort_order')->orderBy('name')->get(['id', 'name']),
-            'suppliers' => Supplier::query()->orderBy('name')->get(['id', 'name', 'phone']),
+            'suppliers' => Supplier::query()
+                ->orderBy('name')
+                ->get(['id', 'name', 'pic_name', 'products_supplied', 'phone', 'address', 'notes']),
             'units' => Unit::query()->orderBy('code')->get(['id', 'code', 'name', 'allow_decimal']),
             'recentReceipts' => StockReceiptResource::collection($recentReceipts)->resolve($request),
             'recentMovements' => $recentMovements,
@@ -118,6 +120,9 @@ class StockInController extends Controller
             'supplier_id' => ['nullable', 'integer', Rule::exists('suppliers', 'id')->where('store_id', $storeId)],
             'supplier_invoice_no' => ['nullable', 'string', 'max:100'],
             'invoice_date' => ['required', 'date'],
+            'arrived_date' => ['nullable', 'date'],
+            'payment_method' => ['nullable', 'string', 'in:cash,credit'],
+            'due_date' => ['nullable', 'date', 'required_if:payment_method,credit'],
             'notes' => ['nullable', 'string', 'max:1000'],
             'source_file_path' => ['nullable', 'string', 'max:255'],
             'ai_raw_extraction' => ['nullable', 'array'],
