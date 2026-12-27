@@ -31,7 +31,6 @@ import {
     Printer,
     Scale,
     Search,
-    Sparkles,
     Tag,
     Trash2,
     Truck,
@@ -1477,10 +1476,11 @@ export default function ProductsIndex({
                                                             <button
                                                                 type="button"
                                                                 onClick={() => setCameraUnitRowIndex(idx)}
+                                                                aria-label="Scan barcode satuan ini dengan kamera"
                                                                 title="Scan barcode kemasan ini pakai kamera"
-                                                                className="flex h-10 w-9 shrink-0 items-center justify-center rounded-xl border border-border bg-surface-subtle text-muted-foreground hover:border-primary/40 hover:text-primary"
+                                                                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-border bg-surface-subtle text-muted-foreground hover:border-primary/40 hover:text-primary"
                                                             >
-                                                                <Camera className="h-3.5 w-3.5" />
+                                                                <Camera className="h-3.5 w-3.5" aria-hidden="true" />
                                                             </button>
 
                                                             <button
@@ -1497,9 +1497,9 @@ export default function ProductsIndex({
                                                                         ? 'Tidak tersedia untuk satuan curah/desimal (Kg/Ons/Liter)'
                                                                         : 'Buat barcode internal toko otomatis (EAN-13 awalan 20)'
                                                                 }
-                                                                className="inline-flex h-10 shrink-0 items-center gap-1 rounded-xl border border-primary/35 bg-primary/10 px-2.5 text-[11px] font-bold text-primary hover:bg-primary/18 disabled:cursor-not-allowed disabled:opacity-40"
+                                                                className="inline-flex h-11 shrink-0 items-center gap-1 rounded-xl border border-primary/35 bg-primary/10 px-3 text-[11px] font-bold text-primary hover:bg-primary/18 disabled:cursor-not-allowed disabled:opacity-40"
                                                             >
-                                                                <Sparkles className="h-3 w-3" />
+                                                                <Tag className="h-3 w-3" aria-hidden="true" />
                                                                 <span>Buat</span>
                                                             </button>
 
@@ -1522,10 +1522,11 @@ export default function ProductsIndex({
                                                                                 store?.name ?? null,
                                                                         })
                                                                     }
+                                                                    aria-label="Cetak label barcode satuan ini"
                                                                     title="Cetak label barcode satuan ini"
-                                                                    className="flex h-10 w-9 shrink-0 items-center justify-center rounded-xl border border-border bg-surface-subtle text-foreground hover:border-primary/40 hover:text-primary"
+                                                                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-border bg-surface-subtle text-foreground hover:border-primary/40 hover:text-primary"
                                                                 >
-                                                                    <Printer className="h-3.5 w-3.5" />
+                                                                    <Printer className="h-3.5 w-3.5" aria-hidden="true" />
                                                                 </button>
                                                             )}
                                                         </div>
