@@ -12,6 +12,8 @@ class Supplier extends Model
     protected $fillable = [
         'store_id',
         'name',
+        'pic_name',
+        'products_supplied',
         'phone',
         'address',
         'notes',

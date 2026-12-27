@@ -1,12 +1,15 @@
 import { AppShell } from '@/Layouts/AppShell';
 import { cn, formatDateTimeWib, formatRupiah } from '@/lib/utils';
+import type { PayableSummary } from '@/types';
 import { Head, router, useForm } from '@inertiajs/react';
 import {
     AlertTriangle,
     ArrowDownRight,
     ArrowUpRight,
     BarChart3,
+    CalendarClock,
     CheckCircle2,
+    MessageCircle,
     PackageX,
     QrCode,
     Receipt,
@@ -69,6 +72,19 @@ interface FinancePageProps {
         system_qris_refunds: string;
         expected_net_qris: string;
     };
+    payables?: PayableSummary;
+    paidPayables?: Array<{
+        id: number;
+        receipt_number: string;
+        supplier_invoice_no: string | null;
+        supplier_name: string;
+        invoice_date: string | null;
+        arrived_date: string | null;
+        due_date: string | null;
+        total_amount: string;
+        paid_amount: string;
+        paid_at_wib: string | null;
+    }>;
     entries: Array<{
         id: number;
         entry_type: string;
@@ -145,9 +161,34 @@ const EXPENSE_CATEGORIES = [
     ['lainnya', 'Operasional Lainnya'],
 ] as const;
 
+function formatIndoDate(iso: string | null | undefined): string {
+    if (!iso) return '-';
+    const d = new Date(`${iso}T00:00:00`);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleDateString('id-ID', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+    });
+}
+
+function buildWaUrl(phone: string | null | undefined): string | null {
+    if (!phone) return null;
+    const digits = phone.replace(/\D/g, '');
+    if (digits.length < 8) return null;
+    const intl = digits.startsWith('0')
+        ? `62${digits.slice(1)}`
+        : digits.startsWith('62')
+          ? digits
+          : `62${digits}`;
+    return `https://wa.me/${intl}`;
+}
+
 export default function FinanceIndex({
     report,
     todayQris,
+    payables,
+    paidPayables = [],
     entries,
     reconciliations,
     damageLogs,
@@ -156,7 +197,20 @@ export default function FinanceIndex({
     auditLogs,
     hasOpenShift,
 }: FinancePageProps) {
-    const [tab, setTab] = useState<'pnl' | 'expenses' | 'qris' | 'audit'>('pnl');
+    const [tab, setTab] = useState<'pnl' | 'payables' | 'expenses' | 'qris' | 'audit'>(() => {
+        if (typeof window !== 'undefined') {
+            const q = new URLSearchParams(window.location.search).get('tab');
+            if (q === 'payables' || q === 'expenses' || q === 'qris' || q === 'audit') {
+                return q;
+            }
+        }
+        return 'pnl';
+    });
+    const [payingReceiptId, setPayingReceiptId] = useState<number | null>(null);
+    const payForm = useForm({
+        amount: '',
+        notes: '',
+    });
     const [startDate, setStartDate] = useState(report.period.start_date);
     const [endDate, setEndDate] = useState(report.period.end_date);
 
@@ -233,6 +287,17 @@ export default function FinanceIndex({
         qrisForm.post('/finance/qris-reconciliations', {
             preserveScroll: true,
             onSuccess: () => qrisForm.setData('notes', ''),
+        });
+    };
+
+    const submitPayPayable = (e: FormEvent, receiptId: number) => {
+        e.preventDefault();
+        payForm.post(`/finance/payables/${receiptId}/pay`, {
+            preserveScroll: true,
+            onSuccess: () => {
+                setPayingReceiptId(null);
+                payForm.reset();
+            },
         });
     };
 
@@ -429,6 +494,7 @@ export default function FinanceIndex({
                 {(
                     [
                         ['pnl', 'Laba Rugi & Arus Kas'],
+                        ['payables', `Utang Dagang (${payables?.unpaid_count ?? 0})`],
                         ['expenses', `Pengeluaran & Stok Rusak (${entries.length + damageLogs.length})`],
                         ['qris', `Rekonsiliasi QRIS (${reconciliations.length})`],
                         ['audit', `Audit Log (${auditLogs.length})`],
@@ -1058,6 +1124,290 @@ export default function FinanceIndex({
                             )}
                         </div>
                     </div>
+                </div>
+            )}
+
+            {/* TAB PAYABLES: UTANG DAGANG SUPPLIER & JATUH TEMPO */}
+            {tab === 'payables' && (
+                <div className="space-y-4">
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                        <div className="bento-card p-5">
+                            <p className="text-xs font-semibold text-muted-foreground">
+                                Total Utang Dagang Belum Lunas
+                            </p>
+                            <p className="mt-2 font-mono text-2xl font-extrabold tabular-nums text-rose-600 dark:text-rose-400">
+                                {formatRupiah(payables?.total_unpaid ?? 0)}
+                            </p>
+                            <p className="mt-1 text-[11px] text-muted-foreground">
+                                {payables?.unpaid_count ?? 0} nota pembelian kredit aktif
+                            </p>
+                        </div>
+
+                        <div className="bento-card p-5">
+                            <div className="flex items-center justify-between">
+                                <p className="text-xs font-semibold text-muted-foreground">
+                                    Jatuh Tempo Terdekat
+                                </p>
+                                <CalendarClock
+                                    className="h-4 w-4 text-amber-600 dark:text-amber-400"
+                                    aria-hidden="true"
+                                />
+                            </div>
+                            <p className="mt-2 font-mono text-2xl font-extrabold tabular-nums text-foreground">
+                                {payables?.next_due_date
+                                    ? formatIndoDate(payables.next_due_date)
+                                    : 'Tidak ada'}
+                            </p>
+                            <p className="mt-1 truncate text-[11px] text-muted-foreground">
+                                {payables?.next_due_supplier ?? 'Semua nota sudah lunas'}
+                            </p>
+                        </div>
+
+                        <div className="bento-card p-5">
+                            <p className="text-xs font-semibold text-muted-foreground">
+                                Lewat Jatuh Tempo
+                            </p>
+                            <p className="mt-2 font-mono text-2xl font-extrabold tabular-nums text-foreground">
+                                {payables?.overdue_count ?? 0} nota
+                            </p>
+                            <p className="mt-1 font-mono text-[11px] font-semibold text-rose-600 dark:text-rose-400">
+                                {formatRupiah(payables?.overdue_total ?? 0)}
+                            </p>
+                        </div>
+                    </div>
+
+                    <div className="bento-card p-5">
+                        <h2 className="mb-4 text-base font-bold text-foreground">
+                            Daftar Tagihan Utang Dagang Aktif
+                        </h2>
+                        {!payables || payables.upcoming.length === 0 ? (
+                            <div className="rounded-2xl border border-dashed border-border py-10 text-center">
+                                <CheckCircle2
+                                    className="mx-auto mb-2 h-8 w-8 text-emerald-600 dark:text-emerald-400"
+                                    aria-hidden="true"
+                                />
+                                <p className="text-sm font-semibold text-foreground">
+                                    Tidak ada utang dagang yang belum dibayar
+                                </p>
+                                <p className="mt-1 text-xs text-muted-foreground">
+                                    Catat pembelian metode Kredit di menu Stok Masuk untuk memantau jadwal jatuh tempo di sini.
+                                </p>
+                            </div>
+                        ) : (
+                            <div className="space-y-3">
+                                {payables.upcoming.map((ap) => {
+                                    const waUrl = buildWaUrl(ap.supplier_phone);
+                                    const isPaying = payingReceiptId === ap.id;
+                                    const dueText =
+                                        ap.is_overdue && ap.days_until_due !== null
+                                            ? `Lewat ${Math.abs(ap.days_until_due)} hari`
+                                            : ap.days_until_due === 0
+                                              ? 'Jatuh tempo hari ini'
+                                              : ap.days_until_due !== null
+                                                ? `${ap.days_until_due} hari lagi`
+                                                : 'Tanpa tempo';
+
+                                    return (
+                                        <div
+                                            key={ap.id}
+                                            className="rounded-2xl border border-border bg-surface-subtle/50 p-4"
+                                        >
+                                            <div className="flex flex-wrap items-start justify-between gap-3">
+                                                <div className="min-w-0 space-y-1">
+                                                    <div className="flex flex-wrap items-center gap-2">
+                                                        <span className="text-sm font-bold text-foreground">
+                                                            {ap.supplier_name}
+                                                        </span>
+                                                        <span className="rounded-full bg-card px-2 py-0.5 font-mono text-[10px] font-semibold text-muted-foreground">
+                                                            {ap.receipt_number}
+                                                            {ap.supplier_invoice_no
+                                                                ? ` · ${ap.supplier_invoice_no}`
+                                                                : ''}
+                                                        </span>
+                                                        <span
+                                                            className={cn(
+                                                                'rounded-full px-2.5 py-0.5 text-[10px] font-bold',
+                                                                ap.is_overdue
+                                                                    ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                                                                    : ap.days_until_due !== null &&
+                                                                        ap.days_until_due <= 7
+                                                                      ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                                                                      : 'bg-blue-500/12 text-blue-700 dark:text-blue-300',
+                                                            )}
+                                                        >
+                                                            {dueText}
+                                                        </span>
+                                                    </div>
+
+                                                    <p className="text-xs text-muted-foreground">
+                                                        Beli: {formatIndoDate(ap.invoice_date)} · Tiba:{' '}
+                                                        {formatIndoDate(ap.arrived_date)} ·{' '}
+                                                        <strong className="text-foreground">
+                                                            Jatuh Tempo: {formatIndoDate(ap.due_date)}
+                                                        </strong>
+                                                    </p>
+
+                                                    <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+                                                        {ap.supplier_pic && (
+                                                            <span>PIC: {ap.supplier_pic}</span>
+                                                        )}
+                                                        {ap.supplier_phone && waUrl && (
+                                                            <a
+                                                                href={waUrl}
+                                                                target="_blank"
+                                                                rel="noreferrer"
+                                                                className="inline-flex items-center gap-1 font-mono font-semibold text-emerald-700 hover:underline dark:text-emerald-400"
+                                                            >
+                                                                <MessageCircle
+                                                                    className="h-3.5 w-3.5"
+                                                                    aria-hidden="true"
+                                                                />
+                                                                <span>{ap.supplier_phone}</span>
+                                                            </a>
+                                                        )}
+                                                    </div>
+                                                </div>
+
+                                                <div className="flex flex-col items-end gap-2">
+                                                    <div className="text-right">
+                                                        <p className="text-[11px] text-muted-foreground">
+                                                            Sisa Utang (Total {formatRupiah(Number(ap.total_amount))})
+                                                        </p>
+                                                        <p className="font-mono text-lg font-extrabold tabular-nums text-rose-600 dark:text-rose-400">
+                                                            {formatRupiah(Number(ap.remaining_amount))}
+                                                        </p>
+                                                        {Number(ap.paid_amount) > 0 && (
+                                                            <p className="font-mono text-[11px] text-emerald-700 dark:text-emerald-400">
+                                                                Sudah dibayar: {formatRupiah(Number(ap.paid_amount))}
+                                                            </p>
+                                                        )}
+                                                    </div>
+
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            if (isPaying) {
+                                                                setPayingReceiptId(null);
+                                                            } else {
+                                                                setPayingReceiptId(ap.id);
+                                                                payForm.clearErrors();
+                                                                payForm.setData({
+                                                                    amount: String(
+                                                                        Number(ap.remaining_amount),
+                                                                    ),
+                                                                    notes: '',
+                                                                });
+                                                            }
+                                                        }}
+                                                        className="inline-flex h-11 items-center rounded-full bg-nav-active px-4 text-xs font-bold text-nav-active-foreground shadow-xs hover:opacity-90"
+                                                    >
+                                                        {isPaying
+                                                            ? 'Tutup Form'
+                                                            : 'Bayar / Lunasi Utang'}
+                                                    </button>
+                                                </div>
+                                            </div>
+
+                                            {isPaying && (
+                                                <form
+                                                    onSubmit={(e) => submitPayPayable(e, ap.id)}
+                                                    className="mt-4 grid grid-cols-1 gap-3 border-t border-border pt-4 sm:grid-cols-12 sm:items-end"
+                                                >
+                                                    <div className="sm:col-span-4">
+                                                        <label className="mb-1 block text-xs font-semibold text-foreground">
+                                                            Nominal Dibayar (Rp)
+                                                        </label>
+                                                        <input
+                                                            type="number"
+                                                            step="any"
+                                                            min="1"
+                                                            max={Number(ap.remaining_amount)}
+                                                            required
+                                                            value={payForm.data.amount}
+                                                            onChange={(e) =>
+                                                                payForm.setData(
+                                                                    'amount',
+                                                                    e.target.value,
+                                                                )
+                                                            }
+                                                            className="h-11 w-full rounded-[14px] border border-border bg-card px-3 font-mono text-sm font-bold text-foreground focus:border-primary"
+                                                        />
+                                                        {payForm.errors.amount && (
+                                                            <p className="mt-1 text-xs text-rose-600">
+                                                                {payForm.errors.amount}
+                                                            </p>
+                                                        )}
+                                                    </div>
+
+                                                    <div className="sm:col-span-5">
+                                                        <label className="mb-1 block text-xs font-semibold text-foreground">
+                                                            Catatan / Bukti Transfer (Opsional)
+                                                        </label>
+                                                        <input
+                                                            type="text"
+                                                            value={payForm.data.notes}
+                                                            onChange={(e) =>
+                                                                payForm.setData(
+                                                                    'notes',
+                                                                    e.target.value,
+                                                                )
+                                                            }
+                                                            placeholder="Contoh: Transfer BCA ke sales"
+                                                            className="h-11 w-full rounded-[14px] border border-border bg-card px-3 text-sm text-foreground focus:border-primary"
+                                                        />
+                                                    </div>
+
+                                                    <div className="sm:col-span-3">
+                                                        <button
+                                                            type="submit"
+                                                            disabled={payForm.processing}
+                                                            className="h-11 w-full rounded-full bg-emerald-600 px-4 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-50"
+                                                        >
+                                                            {payForm.processing
+                                                                ? 'Memproses...'
+                                                                : 'Simpan Pembayaran'}
+                                                        </button>
+                                                    </div>
+                                                </form>
+                                            )}
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
+                    </div>
+
+                    {paidPayables.length > 0 && (
+                        <div className="bento-card p-5">
+                            <h3 className="mb-3 text-sm font-bold text-foreground">
+                                Riwayat Utang Dagang Sudah Lunas ({paidPayables.length})
+                            </h3>
+                            <div className="divide-y divide-border text-xs">
+                                {paidPayables.map((pp) => (
+                                    <div
+                                        key={pp.id}
+                                        className="flex flex-wrap items-center justify-between gap-2 py-2.5"
+                                    >
+                                        <div>
+                                            <span className="font-semibold text-foreground">
+                                                {pp.supplier_name}
+                                            </span>{' '}
+                                            <span className="font-mono text-muted-foreground">
+                                                ({pp.supplier_invoice_no ?? pp.receipt_number})
+                                            </span>
+                                            <p className="text-[11px] text-muted-foreground">
+                                                Jatuh tempo: {formatIndoDate(pp.due_date)} · Lunas:{' '}
+                                                {pp.paid_at_wib ?? '-'}
+                                            </p>
+                                        </div>
+                                        <span className="font-mono font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+                                            {formatRupiah(Number(pp.total_amount))}
+                                        </span>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
                 </div>
             )}
 

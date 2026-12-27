@@ -11,6 +11,7 @@ use App\Models\FinancialEntry;
 use App\Models\Product;
 use App\Models\QrisReconciliation;
 use App\Models\StockMovement;
+use App\Models\StockReceipt;
 use App\Models\User;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
@@ -159,10 +160,34 @@ class FinanceController extends Controller
             ])->values()->all();
 
         $activeShift = $this->shiftService->getActiveShift($user);
+        $payables = $this->reportService->buildPayablesSummary($user->store_id, $timezone);
+
+        $paidPayables = StockReceipt::query()
+            ->with('supplier')
+            ->where('status', 'committed')
+            ->where('payment_method', 'credit')
+            ->where('payment_status', 'paid')
+            ->orderByDesc('paid_at')
+            ->limit(20)
+            ->get()
+            ->map(fn (StockReceipt $sr): array => [
+                'id' => $sr->id,
+                'receipt_number' => $sr->receipt_number,
+                'supplier_invoice_no' => $sr->supplier_invoice_no,
+                'supplier_name' => $sr->supplier?->name ?? 'Supplier Umum',
+                'invoice_date' => $sr->invoice_date?->format('Y-m-d'),
+                'arrived_date' => $sr->arrived_date?->format('Y-m-d'),
+                'due_date' => $sr->due_date?->format('Y-m-d'),
+                'total_amount' => (string) $sr->total_amount,
+                'paid_amount' => (string) $sr->paid_amount,
+                'paid_at_wib' => $sr->paid_at?->copy()->setTimezone($timezone)->format('d/m/Y H:i')." {$tzAbbr}",
+            ])->values()->all();
 
         return Inertia::render('Finance/Index', [
             'report' => $report,
             'todayQris' => $todayQris,
+            'payables' => $payables,
+            'paidPayables' => $paidPayables,
             'entries' => $entries,
             'reconciliations' => $reconciliations,
             'damageLogs' => $damageLogs,
@@ -171,6 +196,88 @@ class FinanceController extends Controller
             'auditLogs' => $auditLogs,
             'hasOpenShift' => $activeShift !== null,
         ]);
+    }
+
+    public function payPayable(Request $request, StockReceipt $stockReceipt): RedirectResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        if ((int) $stockReceipt->store_id !== (int) $user->store_id) {
+            abort(404);
+        }
+
+        $validated = $request->validate([
+            'amount' => ['required', 'numeric', 'gt:0'],
+            'notes' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $statusLabel = DB::transaction(function () use ($stockReceipt, $validated, $user, $request): string {
+            /** @var StockReceipt $locked */
+            $locked = StockReceipt::query()
+                ->where('store_id', $user->store_id)
+                ->lockForUpdate()
+                ->findOrFail($stockReceipt->id);
+
+            if ($locked->payment_status === 'paid') {
+                throw ValidationException::withMessages([
+                    'amount' => 'Nota utang dagang ini sudah lunas.',
+                ]);
+            }
+
+            $total = BigDecimal::of((string) $locked->total_amount)->toScale(2, RoundingMode::HALF_UP);
+            $alreadyPaid = BigDecimal::of((string) ($locked->paid_amount ?? '0'))->toScale(2, RoundingMode::HALF_UP);
+            $remaining = $total->minus($alreadyPaid)->toScale(2, RoundingMode::HALF_UP);
+            $payNow = BigDecimal::of((string) $validated['amount'])->toScale(2, RoundingMode::HALF_UP);
+
+            if ($payNow->compareTo($remaining) > 0) {
+                throw ValidationException::withMessages([
+                    'amount' => "Nominal pembayaran melebihi sisa utang dagang (Rp {$remaining}).",
+                ]);
+            }
+
+            $newPaid = $alreadyPaid->plus($payNow)->toScale(2, RoundingMode::HALF_UP);
+            $newStatus = $newPaid->compareTo($total) >= 0 ? 'paid' : 'partial';
+
+            $noteSuffix = ! empty($validated['notes']) ? trim((string) $validated['notes']) : null;
+            $updatedNotes = $locked->notes;
+            if ($noteSuffix !== null) {
+                $updatedNotes = trim(($updatedNotes ? $updatedNotes.' | ' : '').'Bayar utang: '.$noteSuffix);
+            }
+
+            $locked->update([
+                'paid_amount' => (string) $newPaid,
+                'payment_status' => $newStatus,
+                'paid_at' => now(),
+                'notes' => $updatedNotes,
+            ]);
+
+            AuditLog::record(
+                storeId: $user->store_id,
+                eventType: 'payable.paid',
+                actorId: $user->id,
+                auditableType: StockReceipt::class,
+                auditableId: $locked->id,
+                oldValues: [
+                    'paid_amount' => (string) $alreadyPaid,
+                    'payment_status' => $locked->getOriginal('payment_status'),
+                ],
+                newValues: [
+                    'receipt_number' => $locked->receipt_number,
+                    'amount_paid_now' => (string) $payNow,
+                    'paid_amount' => (string) $newPaid,
+                    'payment_status' => $newStatus,
+                    'notes' => $noteSuffix,
+                ],
+                ipAddress: $request->ip(),
+            );
+
+            return $newStatus === 'paid'
+                ? "Utang dagang {$locked->receipt_number} berhasil dilunasi."
+                : "Cicilan utang dagang {$locked->receipt_number} berhasil dicatat.";
+        });
+
+        return back()->with('success', $statusLabel);
     }
 
     public function approveDrawerLog(Request $request, CashDrawerLog $cashDrawerLog): RedirectResponse

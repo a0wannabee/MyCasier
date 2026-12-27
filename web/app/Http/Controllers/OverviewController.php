@@ -132,6 +132,8 @@ class OverviewController extends Controller
             ->where('status', 'open')
             ->count();
 
+        $payables = $financeService->buildPayablesSummary($storeId, $timezone);
+
         $aiSetting = StoreSetting::query()
             ->where('store_id', $storeId)
             ->where('namespace', 'ai_vision')
@@ -173,6 +175,7 @@ class OverviewController extends Controller
                 'products_count' => $productsCount,
                 'low_stock_count' => $lowStockCount,
                 'open_shifts_count' => $openShiftsCount,
+                'payables' => $payables,
                 'ai_model' => $aiModel,
                 'ai_ready' => ! empty($aiSetting['api_key_encrypted']),
             ],

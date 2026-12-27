@@ -3,6 +3,7 @@ import {
     BarcodeLabelPrintModal,
     type BarcodeLabelTarget,
 } from '@/Components/Barcode/BarcodeLabelPrintModal';
+import { SupplierManagerSection } from '@/Components/Inventory/SupplierManagerSection';
 import { BentoCard } from '@/Components/ui/BentoCard';
 import { useBarcodeScanner } from '@/hooks/useBarcodeScanner';
 import { AppShell } from '@/Layouts/AppShell';
@@ -116,10 +117,9 @@ export default function ProductsIndex({
         ],
     });
 
-    // Quick inline forms for Category, Unit, Supplier
+    // Quick inline forms for Category, Unit
     const categoryForm = useForm({ name: '', color_hex: '#2563EB', sort_order: 0 });
     const unitForm = useForm({ code: '', name: '', allow_decimal: false });
-    const supplierForm = useForm({ name: '', phone: '', address: '', notes: '' });
 
     const applyFilters = (next?: {
         search?: string;
@@ -285,13 +285,6 @@ export default function ProductsIndex({
         e.preventDefault();
         unitForm.post('/units', {
             onSuccess: () => unitForm.reset(),
-        });
-    };
-
-    const submitSupplier = (e: FormEvent) => {
-        e.preventDefault();
-        supplierForm.post('/suppliers', {
-            onSuccess: () => supplierForm.reset(),
         });
     };
 
@@ -1034,95 +1027,7 @@ export default function ProductsIndex({
 
             {/* TAB 4: SUPPLIERS */}
             {activeTab === 'suppliers' && (
-                <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-                    <BentoCard title="Tambah Supplier" className="lg:col-span-4">
-                        <form onSubmit={submitSupplier} className="space-y-3">
-                            <div>
-                                <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                                    Nama Agen / Supplier
-                                </label>
-                                <input
-                                    type="text"
-                                    required
-                                    value={supplierForm.data.name}
-                                    onChange={(e) => supplierForm.setData('name', e.target.value)}
-                                    placeholder="Misal: Grosir Sumber Rejeki"
-                                    className="h-11 w-full rounded-[14px] border border-border bg-surface-subtle px-3.5 text-sm outline-none focus:border-primary focus:bg-card"
-                                />
-                            </div>
-                            <div>
-                                <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                                    No. Telepon / WhatsApp
-                                </label>
-                                <input
-                                    type="text"
-                                    value={supplierForm.data.phone}
-                                    onChange={(e) => supplierForm.setData('phone', e.target.value)}
-                                    placeholder="0812-xxxx-xxxx"
-                                    className="h-11 w-full rounded-[14px] border border-border bg-surface-subtle px-3.5 text-sm outline-none focus:border-primary focus:bg-card"
-                                />
-                            </div>
-                            <div>
-                                <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                                    Alamat
-                                </label>
-                                <textarea
-                                    rows={2}
-                                    value={supplierForm.data.address}
-                                    onChange={(e) =>
-                                        supplierForm.setData('address', e.target.value)
-                                    }
-                                    className="w-full rounded-[14px] border border-border bg-surface-subtle p-3 text-sm outline-none focus:border-primary focus:bg-card"
-                                />
-                            </div>
-                            <button
-                                type="submit"
-                                disabled={supplierForm.processing}
-                                className="h-11 w-full rounded-full bg-nav-active text-sm font-medium text-nav-active-foreground hover:opacity-90"
-                            >
-                                Simpan Supplier
-                            </button>
-                        </form>
-                    </BentoCard>
-
-                    <BentoCard title="Daftar Supplier" className="lg:col-span-8">
-                        <div className="divide-y divide-border">
-                            {suppliers.length === 0 ? (
-                                <p className="py-8 text-center text-sm text-muted-foreground">
-                                    Belum ada data supplier.
-                                </p>
-                            ) : (
-                                suppliers.map((sup) => (
-                                    <div
-                                        key={sup.id}
-                                        className="flex items-start justify-between gap-3 py-3.5"
-                                    >
-                                        <div>
-                                            <p className="font-semibold text-foreground">
-                                                {sup.name}
-                                            </p>
-                                            <p className="text-xs text-muted-foreground">
-                                                {sup.phone || 'Tanpa telepon'}
-                                                {sup.address ? ` · ${sup.address}` : ''}
-                                            </p>
-                                        </div>
-                                        <button
-                                            type="button"
-                                            onClick={() =>
-                                                router.delete(`/suppliers/${sup.id}`, {
-                                                    preserveScroll: true,
-                                                })
-                                            }
-                                            className="flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground hover:bg-rose-500/10 hover:text-rose-600"
-                                        >
-                                            <Trash2 className="h-4 w-4" />
-                                        </button>
-                                    </div>
-                                ))
-                            )}
-                        </div>
-                    </BentoCard>
-                </div>
+                <SupplierManagerSection suppliers={suppliers} products={products} />
             )}
 
             {/* MODAL CREATE / EDIT PRODUCT + MULTI-UNIT CONVERSIONS */}

@@ -3,11 +3,13 @@ import { DeltaPill } from '@/Components/ui/DeltaPill';
 import { HatchedProgressBar } from '@/Components/ui/HatchedProgressBar';
 import { AppShell } from '@/Layouts/AppShell';
 import { cn, formatRupiah } from '@/lib/utils';
-import type { RustHealthStatus, SystemStatus } from '@/types';
+import type { PayableSummary, RustHealthStatus, SystemStatus } from '@/types';
 import { Head, Link, router } from '@inertiajs/react';
 import {
+    AlertTriangle,
     BarChart3,
     Calendar,
+    CalendarClock,
     CheckCircle2,
     Database,
     Link2,
@@ -63,8 +65,20 @@ interface LiveOverviewMetrics {
     products_count: number;
     low_stock_count: number;
     open_shifts_count: number;
+    payables?: PayableSummary;
     ai_model: string;
     ai_ready: boolean;
+}
+
+function formatIndoDate(iso: string | null | undefined): string {
+    if (!iso) return '-';
+    const d = new Date(`${iso}T00:00:00`);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleDateString('id-ID', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+    });
 }
 
 interface OverviewProps {
@@ -683,6 +697,173 @@ export default function Overview({ systemStatus, liveMetrics }: OverviewProps) {
                     </div>
                 </section>
             </div>
+
+            {/* Bento Row 3: Utang Dagang (Supplier Payables) & Tanggal Jatuh Tempo */}
+            {liveMetrics?.payables && (
+                <BentoCard
+                    title="Utang Dagang (Pembelian Kredit) & Jatuh Tempo"
+                    action={
+                        <div className="flex flex-wrap items-center gap-3">
+                            <Link
+                                href="/stock-in"
+                                className="text-xs font-semibold text-muted-foreground hover:text-foreground"
+                            >
+                                + Input Pembelian
+                            </Link>
+                            <Link
+                                href="/finance?tab=payables"
+                                className="text-xs font-semibold text-primary hover:underline"
+                            >
+                                Kelola & Lunasi Utang
+                            </Link>
+                        </div>
+                    }
+                    className="mt-4"
+                >
+                    <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                        {/* Summary KPIs */}
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:col-span-5">
+                            <div className="rounded-2xl border border-border bg-surface-subtle/60 p-4">
+                                <p className="text-xs font-medium text-muted-foreground">
+                                    Total Utang Dagang Aktif
+                                </p>
+                                <p
+                                    className={cn(
+                                        'mt-1.5 font-mono text-2xl font-bold tracking-[-0.03em] tabular-nums',
+                                        liveMetrics.payables.total_unpaid > 0
+                                            ? 'text-rose-600 dark:text-rose-400'
+                                            : 'text-emerald-700 dark:text-emerald-400',
+                                    )}
+                                >
+                                    {formatRupiah(liveMetrics.payables.total_unpaid)}
+                                </p>
+                                <p className="mt-1.5 text-[11px] text-muted-foreground">
+                                    {liveMetrics.payables.unpaid_count === 0
+                                        ? 'Semua nota pembelian lunas'
+                                        : `${liveMetrics.payables.unpaid_count} nota pembelian belum lunas`}
+                                </p>
+                            </div>
+
+                            <div className="rounded-2xl border border-border bg-surface-subtle/60 p-4">
+                                <div className="flex items-center justify-between gap-2">
+                                    <p className="text-xs font-medium text-muted-foreground">
+                                        Jatuh Tempo Terdekat
+                                    </p>
+                                    <CalendarClock
+                                        className={cn(
+                                            'h-4 w-4',
+                                            liveMetrics.payables.overdue_count > 0
+                                                ? 'text-rose-600 dark:text-rose-400'
+                                                : 'text-amber-600 dark:text-amber-400',
+                                        )}
+                                        aria-hidden="true"
+                                    />
+                                </div>
+                                <p className="mt-1.5 font-mono text-xl font-bold tabular-nums text-foreground">
+                                    {liveMetrics.payables.next_due_date
+                                        ? formatIndoDate(liveMetrics.payables.next_due_date)
+                                        : 'Tidak ada'}
+                                </p>
+                                <p className="mt-1.5 truncate text-[11px] text-muted-foreground">
+                                    {liveMetrics.payables.overdue_count > 0 ? (
+                                        <span className="font-semibold text-rose-600 dark:text-rose-400">
+                                            {liveMetrics.payables.overdue_count} nota lewat jatuh tempo ({formatRupiah(liveMetrics.payables.overdue_total)})
+                                        </span>
+                                    ) : liveMetrics.payables.next_due_supplier ? (
+                                        `Supplier: ${liveMetrics.payables.next_due_supplier}`
+                                    ) : (
+                                        'Belum ada tagihan tempo berjalan'
+                                    )}
+                                </p>
+                            </div>
+                        </div>
+
+                        {/* Upcoming Due Dates List */}
+                        <div className="lg:col-span-7">
+                            {liveMetrics.payables.upcoming.length === 0 ? (
+                                <div className="flex h-full min-h-[110px] flex-col items-center justify-center rounded-2xl border border-dashed border-border p-4 text-center">
+                                    <CheckCircle2
+                                        className="mb-1.5 h-6 w-6 text-emerald-600 dark:text-emerald-400"
+                                        aria-hidden="true"
+                                    />
+                                    <p className="text-xs font-semibold text-foreground">
+                                        Tidak ada utang dagang belum lunas
+                                    </p>
+                                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                                        Pembelian dengan metode Kredit akan otomatis muncul beserta tanggal jatuh temponya di sini.
+                                    </p>
+                                </div>
+                            ) : (
+                                <div className="space-y-2">
+                                    {liveMetrics.payables.upcoming.slice(0, 4).map((ap) => {
+                                        const dueBadge =
+                                            ap.is_overdue && ap.days_until_due !== null
+                                                ? `Lewat ${Math.abs(ap.days_until_due)} hari`
+                                                : ap.days_until_due === 0
+                                                  ? 'Jatuh tempo hari ini'
+                                                  : ap.days_until_due !== null
+                                                    ? `${ap.days_until_due} hari lagi`
+                                                    : 'Tanpa tempo';
+
+                                        return (
+                                            <Link
+                                                key={ap.id}
+                                                href="/finance?tab=payables"
+                                                className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-surface-subtle/50 px-3.5 py-2.5 transition-colors hover:bg-surface-subtle"
+                                            >
+                                                <div className="min-w-0 flex-1">
+                                                    <div className="flex flex-wrap items-center gap-2">
+                                                        <span className="truncate text-xs font-bold text-foreground">
+                                                            {ap.supplier_name}
+                                                        </span>
+                                                        <span className="font-mono text-[10px] text-muted-foreground">
+                                                            {ap.supplier_invoice_no ?? ap.receipt_number}
+                                                        </span>
+                                                    </div>
+                                                    <p className="mt-0.5 text-[11px] text-muted-foreground">
+                                                        Jatuh tempo:{' '}
+                                                        <strong className="font-mono text-foreground">
+                                                            {formatIndoDate(ap.due_date)}
+                                                        </strong>
+                                                        {ap.arrived_date
+                                                            ? ` · Tiba ${formatIndoDate(ap.arrived_date)}`
+                                                            : ''}
+                                                    </p>
+                                                </div>
+
+                                                <div className="flex items-center gap-2.5 text-right">
+                                                    <span
+                                                        className={cn(
+                                                            'inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold',
+                                                            ap.is_overdue
+                                                                ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                                                                : ap.days_until_due !== null &&
+                                                                    ap.days_until_due <= 7
+                                                                  ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                                                                  : 'bg-card text-muted-foreground',
+                                                        )}
+                                                    >
+                                                        {ap.is_overdue && (
+                                                            <AlertTriangle
+                                                                className="h-3 w-3"
+                                                                aria-hidden="true"
+                                                            />
+                                                        )}
+                                                        <span>{dueBadge}</span>
+                                                    </span>
+                                                    <span className="font-mono text-xs font-bold tabular-nums text-foreground">
+                                                        {formatRupiah(Number(ap.remaining_amount))}
+                                                    </span>
+                                                </div>
+                                            </Link>
+                                        );
+                                    })}
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                </BentoCard>
+            )}
 
             {/* Live System Health Strip */}
             <BentoCard

@@ -201,9 +201,11 @@ Menyimpan form pengaturan tanpa coding oleh Super Admin (di-cache menggunakan La
 | :--- | :--- | :--- | :--- |
 | `id` | `BIGSERIAL` | `PRIMARY KEY` | ID supplier. |
 | `store_id` | `BIGINT` | `NOT NULL FK -> stores(id)` | Referensi toko. |
-| `name` | `VARCHAR(150)` | `NOT NULL` | Nama agen/grosir supplier. |
-| `phone` | `VARCHAR(30)` | `NULL` | Kontak supplier. |
-| `address` | `TEXT` | `NULL` | Alamat supplier. |
+| `name` | `VARCHAR(150)` | `NOT NULL` | Nama perusahaan / agen / grosir supplier. |
+| `pic_name` | `VARCHAR(120)` | `NULL` | Nama PIC / Sales supplier. |
+| `products_supplied` | `TEXT` | `NULL` | Daftar produk / SKU utama yang disuplai perusahaan ini. |
+| `phone` | `VARCHAR(30)` | `NULL` | Nomor WhatsApp / telepon PIC/supplier. |
+| `address` | `TEXT` | `NULL` | Alamat perusahaan supplier. |
 | `notes` | `TEXT` | `NULL` | Catatan jadwal sales. |
 | `created_at` / `updated_at` | `TIMESTAMPTZ` | `NOT NULL` | Timestamp standar. |
 
@@ -232,15 +234,21 @@ Menyimpan form pengaturan tanpa coding oleh Super Admin (di-cache menggunakan La
 | `source_type` | `VARCHAR(20)` | `NOT NULL` | `'manual'`, `'excel'`, atau `'ai_receipt'`. |
 | `supplier_id` | `BIGINT` | `NULL FK -> suppliers(id)` | Supplier pengirim. |
 | `supplier_invoice_no` | `VARCHAR(100)` | `NULL` | Nomor nota fisik supplier. |
-| `invoice_date` | `DATE` | `NOT NULL` | Tanggal nota. |
+| `invoice_date` | `DATE` | `NOT NULL` | Tanggal pembelian / nota supplier. |
+| `arrived_date` | `DATE` | `NULL` | Tanggal barang tiba di toko. |
+| `payment_method` | `VARCHAR(20)` | `NOT NULL DEFAULT 'cash'` | Metode pembayaran pembelian: `'cash'` atau `'credit'`. |
+| `due_date` | `DATE` | `NULL` | Tanggal jatuh tempo pembayaran (wajib bila `payment_method = 'credit'`). |
+| `payment_status` | `VARCHAR(20)` | `NOT NULL DEFAULT 'paid'` | Status pelunasan utang dagang: `'paid'`, `'partial'`, atau `'unpaid'`. |
 | `status` | `VARCHAR(25)` | `NOT NULL` | `'draft_review'`, `'committed'`, `'cancelled'` *(Pegawai, Manajer, & Super Admin dapat langsung commit tanpa tertahan PIN)*. |
 | `has_price_or_cost_alert` | `BOOLEAN` | `NOT NULL DEFAULT FALSE` | `TRUE` jika ada perubahan harga jual, perubahan isi kemasan, atau fluktuasi modal tajam (untuk filter sorotan cepat di Riwayat Manajer). |
 | `source_file_path` | `VARCHAR(255)` | `NULL` | Path arsip foto `.webp` atau file `.xlsx`. |
 | `ai_raw_extraction` | `JSONB` | `NULL` | Payload mentah hasil Vision AI untuk keperluan audit. |
 | `total_amount` | `NUMERIC(15, 2)` | `NOT NULL DEFAULT 0` | Total nilai pembelian nota. |
+| `paid_amount` | `NUMERIC(15, 2)` | `NOT NULL DEFAULT 0` | Nominal pembelian yang sudah dibayarkan ke supplier (`total_amount` bila `'cash'`, bertambah saat pelunasan utang dagang). |
 | `notes` | `TEXT` | `NULL` | Catatan penerimaan. |
 | `created_by` | `BIGINT` | `NOT NULL FK -> users(id)` | User penginput & pengonfirmasi isi kemasan/harga jual. |
 | `committed_at` | `TIMESTAMPTZ` | `NULL` | Waktu stok, HPP, & harga jual resmi diperbarui. |
+| `paid_at` | `TIMESTAMPTZ` | `NULL` | Waktu terakhir pembayaran / pelunasan utang dagang ke supplier. |
 | `created_at` / `updated_at` | `TIMESTAMPTZ` | `NOT NULL` | Timestamp standar. |
 
 #### 14. `stock_receipt_items`

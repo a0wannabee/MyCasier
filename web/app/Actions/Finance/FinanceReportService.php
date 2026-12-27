@@ -178,8 +178,12 @@ class FinanceReportService
         $stockPurchasesRows = DB::table('stock_receipts')
             ->where('store_id', $storeId)
             ->where('status', 'committed')
-            ->whereBetween('committed_at', [$startAt, $endAt])
-            ->pluck('total_amount');
+            ->where('paid_amount', '>', 0)
+            ->whereRaw('COALESCE(paid_at, committed_at) BETWEEN ? AND ?', [
+                $startAt->toDateTimeString(),
+                $endAt->toDateTimeString(),
+            ])
+            ->pluck('paid_amount');
 
         $stockPurchasesTotal = BigDecimal::zero()->toScale(2);
         foreach ($stockPurchasesRows as $amt) {
@@ -327,6 +331,109 @@ class FinanceReportService
             'system_qris_debt_payments' => (string) $systemQrisDebt->toScale(2, RoundingMode::HALF_UP),
             'system_qris_refunds' => (string) $systemQrisRefunds->toScale(2, RoundingMode::HALF_UP),
             'expected_net_qris' => (string) $expectedNet,
+        ];
+    }
+
+    /**
+     * Build live Accounts Payable (Utang Dagang Supplier) summary & upcoming due dates.
+     *
+     * @return array{
+     *     total_unpaid: float,
+     *     unpaid_count: int,
+     *     overdue_count: int,
+     *     overdue_total: float,
+     *     next_due_date: ?string,
+     *     next_due_supplier: ?string,
+     *     upcoming: array<int, array<string, mixed>>
+     * }
+     */
+    public function buildPayablesSummary(int $storeId, string $timezone = 'Asia/Jakarta'): array
+    {
+        $today = CarbonImmutable::now($timezone)->startOfDay();
+
+        $rows = DB::table('stock_receipts as sr')
+            ->leftJoin('suppliers as s', 's.id', '=', 'sr.supplier_id')
+            ->where('sr.store_id', $storeId)
+            ->where('sr.status', 'committed')
+            ->whereIn('sr.payment_status', ['unpaid', 'partial'])
+            ->select([
+                'sr.id',
+                'sr.receipt_number',
+                'sr.supplier_invoice_no',
+                'sr.invoice_date',
+                'sr.arrived_date',
+                'sr.due_date',
+                'sr.total_amount',
+                'sr.paid_amount',
+                'sr.payment_status',
+                's.name as supplier_name',
+                's.pic_name as supplier_pic',
+                's.phone as supplier_phone',
+            ])
+            ->orderByRaw('CASE WHEN sr.due_date IS NULL THEN 1 ELSE 0 END ASC')
+            ->orderBy('sr.due_date')
+            ->orderBy('sr.id')
+            ->get();
+
+        $totalUnpaid = BigDecimal::zero()->toScale(2);
+        $overdueTotal = BigDecimal::zero()->toScale(2);
+        $overdueCount = 0;
+        $upcoming = [];
+
+        foreach ($rows as $row) {
+            $total = BigDecimal::of((string) $row->total_amount)->toScale(2, RoundingMode::HALF_UP);
+            $paid = BigDecimal::of((string) ($row->paid_amount ?? '0'))->toScale(2, RoundingMode::HALF_UP);
+            $remaining = $total->minus($paid)->toScale(2, RoundingMode::HALF_UP);
+
+            if ($remaining->compareTo(BigDecimal::zero()) <= 0) {
+                continue;
+            }
+
+            $totalUnpaid = $totalUnpaid->plus($remaining);
+
+            $dueStr = $row->due_date ? (string) $row->due_date : null;
+            $daysUntilDue = null;
+            $isOverdue = false;
+
+            if ($dueStr !== null) {
+                $dueCarbon = CarbonImmutable::parse($dueStr, $timezone)->startOfDay();
+                $daysUntilDue = (int) $today->diffInDays($dueCarbon, false);
+                $isOverdue = $daysUntilDue < 0;
+                if ($isOverdue) {
+                    $overdueCount++;
+                    $overdueTotal = $overdueTotal->plus($remaining);
+                }
+            }
+
+            $upcoming[] = [
+                'id' => (int) $row->id,
+                'receipt_number' => (string) $row->receipt_number,
+                'supplier_invoice_no' => $row->supplier_invoice_no ? (string) $row->supplier_invoice_no : null,
+                'supplier_name' => $row->supplier_name ? (string) $row->supplier_name : 'Supplier Umum',
+                'supplier_pic' => $row->supplier_pic ? (string) $row->supplier_pic : null,
+                'supplier_phone' => $row->supplier_phone ? (string) $row->supplier_phone : null,
+                'invoice_date' => $row->invoice_date ? (string) $row->invoice_date : null,
+                'arrived_date' => $row->arrived_date ? (string) $row->arrived_date : null,
+                'due_date' => $dueStr,
+                'total_amount' => (string) $total,
+                'paid_amount' => (string) $paid,
+                'remaining_amount' => (string) $remaining,
+                'payment_status' => (string) $row->payment_status,
+                'is_overdue' => $isOverdue,
+                'days_until_due' => $daysUntilDue,
+            ];
+        }
+
+        $firstWithDue = collect($upcoming)->first(fn (array $item): bool => $item['due_date'] !== null);
+
+        return [
+            'total_unpaid' => (float) $totalUnpaid->__toString(),
+            'unpaid_count' => count($upcoming),
+            'overdue_count' => $overdueCount,
+            'overdue_total' => (float) $overdueTotal->__toString(),
+            'next_due_date' => $firstWithDue['due_date'] ?? null,
+            'next_due_supplier' => $firstWithDue['supplier_name'] ?? null,
+            'upcoming' => $upcoming,
         ];
     }
 }

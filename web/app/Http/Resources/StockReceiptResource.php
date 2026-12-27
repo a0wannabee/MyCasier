@@ -20,20 +20,31 @@ class StockReceiptResource extends JsonResource
     {
         $canViewHistoricalCost = (bool) $request->user()?->canViewHistoricalCost();
 
+        $remainingPayable = max(0, (float) $this->total_amount - (float) $this->paid_amount);
+
         return [
             'id' => $this->id,
             'receipt_number' => $this->receipt_number,
             'source_type' => $this->source_type,
             'supplier_invoice_no' => $this->supplier_invoice_no,
             'invoice_date' => $this->invoice_date?->format('Y-m-d'),
+            'arrived_date' => $this->arrived_date?->format('Y-m-d'),
+            'payment_method' => $this->payment_method ?? 'cash',
+            'due_date' => $this->due_date?->format('Y-m-d'),
+            'payment_status' => $this->payment_status ?? 'paid',
             'status' => $this->status,
             'has_price_or_cost_alert' => $this->has_price_or_cost_alert,
             'total_amount' => (string) $this->total_amount,
+            'paid_amount' => (string) ($this->paid_amount ?? $this->total_amount),
+            'remaining_payable' => number_format($remainingPayable, 2, '.', ''),
             'notes' => $this->notes,
             'committed_at' => $this->committed_at?->toIso8601String(),
+            'paid_at' => $this->paid_at?->toIso8601String(),
             'supplier' => $this->whenLoaded('supplier', fn () => $this->supplier ? [
                 'id' => $this->supplier->id,
                 'name' => $this->supplier->name,
+                'pic_name' => $this->supplier->pic_name,
+                'phone' => $this->supplier->phone,
             ] : null),
             'creator' => $this->whenLoaded('creator', fn () => $this->creator ? [
                 'id' => $this->creator->id,

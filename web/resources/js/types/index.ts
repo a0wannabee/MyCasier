@@ -59,6 +59,8 @@ export interface UnitItem {
 export interface SupplierItem {
     id: number;
     name: string;
+    pic_name?: string | null;
+    products_supplied?: string | null;
     phone: string | null;
     address: string | null;
     notes: string | null;
@@ -163,14 +165,52 @@ export interface StockReceiptSummary {
     source_type: 'manual' | 'excel' | 'ai_receipt' | string;
     supplier_invoice_no: string | null;
     invoice_date: string;
+    arrived_date?: string | null;
+    payment_method?: 'cash' | 'credit' | string;
+    due_date?: string | null;
+    payment_status?: 'paid' | 'partial' | 'unpaid' | string;
     status: string;
     has_price_or_cost_alert: boolean;
     total_amount: string;
+    paid_amount?: string;
+    remaining_payable?: string;
     notes: string | null;
     committed_at: string | null;
-    supplier: { id: number; name: string } | null;
+    paid_at?: string | null;
+    supplier: {
+        id: number;
+        name: string;
+        pic_name?: string | null;
+        phone?: string | null;
+    } | null;
     creator: { id: number; name: string } | null;
     items: StockReceiptItemSummary[];
+}
+
+export interface PayableSummary {
+    total_unpaid: number;
+    unpaid_count: number;
+    overdue_count: number;
+    overdue_total: number;
+    next_due_date: string | null;
+    next_due_supplier: string | null;
+    upcoming: Array<{
+        id: number;
+        receipt_number: string;
+        supplier_invoice_no: string | null;
+        supplier_name: string;
+        supplier_pic: string | null;
+        supplier_phone: string | null;
+        invoice_date: string | null;
+        arrived_date: string | null;
+        due_date: string | null;
+        total_amount: string;
+        paid_amount: string;
+        remaining_amount: string;
+        payment_status: 'unpaid' | 'partial' | 'paid' | string;
+        is_overdue: boolean;
+        days_until_due: number | null;
+    }>;
 }
 
 export interface StockMovementSummary {
