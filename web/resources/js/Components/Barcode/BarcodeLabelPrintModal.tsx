@@ -2,6 +2,7 @@ import { encodeBarcodeBitPattern, normalizeBarcode } from '@/lib/barcode';
 import { encodeBarcodeLabelsEscPos } from '@/lib/escposEncoder';
 import {
     connectBluetoothPrinter,
+    connectSerialPrinter,
     connectUsbPrinter,
     getPrinterCapabilities,
     sendEscPosBytes,
@@ -11,6 +12,7 @@ import {
 import { cn, formatRupiah } from '@/lib/utils';
 import {
     Bluetooth,
+    Cable,
     Printer,
     Tag,
     Usb,
@@ -468,7 +470,9 @@ ${pageCss}
 
                     {/* Printer Connection Quick Buttons if Thermal */}
                     {!printer.connected &&
-                        (capabilities.webUsb || capabilities.webBluetooth) && (
+                        (capabilities.webUsb ||
+                            capabilities.webBluetooth ||
+                            capabilities.webSerial) && (
                             <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-border bg-surface-subtle p-3">
                                 <span className="text-[11px] font-medium text-muted-foreground">
                                     Printer ESC/POS langsung:
@@ -481,9 +485,9 @@ ${pageCss}
                                                 setStatusMsg(e.message),
                                             )
                                         }
-                                        className="inline-flex h-8 items-center gap-1 rounded-full border border-border bg-card px-3 text-[11px] font-semibold text-foreground hover:bg-surface-subtle"
+                                        className="inline-flex h-9 items-center gap-1 rounded-full border border-border bg-card px-3 text-[11px] font-semibold text-foreground hover:bg-surface-subtle"
                                     >
-                                        <Usb className="h-3.5 w-3.5 text-primary" />
+                                        <Usb className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
                                         <span>Sambung USB</span>
                                     </button>
                                 )}
@@ -495,10 +499,24 @@ ${pageCss}
                                                 setStatusMsg(e.message),
                                             )
                                         }
-                                        className="inline-flex h-8 items-center gap-1 rounded-full border border-border bg-card px-3 text-[11px] font-semibold text-foreground hover:bg-surface-subtle"
+                                        className="inline-flex h-9 items-center gap-1 rounded-full border border-border bg-card px-3 text-[11px] font-semibold text-foreground hover:bg-surface-subtle"
                                     >
-                                        <Bluetooth className="h-3.5 w-3.5 text-primary" />
+                                        <Bluetooth className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
                                         <span>Sambung Bluetooth</span>
+                                    </button>
+                                )}
+                                {capabilities.webSerial && (
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            void connectSerialPrinter(9600).catch((e: Error) =>
+                                                setStatusMsg(e.message),
+                                            )
+                                        }
+                                        className="inline-flex h-9 items-center gap-1 rounded-full border border-primary/30 bg-primary/10 px-3 text-[11px] font-semibold text-primary hover:bg-primary/18"
+                                    >
+                                        <Cable className="h-3.5 w-3.5" aria-hidden="true" />
+                                        <span>COM / Serial</span>
                                     </button>
                                 )}
                             </div>

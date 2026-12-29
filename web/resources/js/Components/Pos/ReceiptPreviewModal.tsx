@@ -6,6 +6,7 @@ import {
 } from '@/lib/escposEncoder';
 import {
     connectBluetoothPrinter,
+    connectSerialPrinter,
     connectUsbPrinter,
     getPrinterCapabilities,
     printReceiptViaBrowser,
@@ -17,6 +18,7 @@ import { cn, formatRupiah } from '@/lib/utils';
 import type { ReceiptConfig, TransactionReceipt } from '@/types';
 import {
     Bluetooth,
+    Cable,
     Check,
     CheckCircle2,
     Copy,
@@ -95,9 +97,22 @@ export function ReceiptPreviewModal({
         setErrorMessage(null);
         try {
             const state = await connectBluetoothPrinter();
-            setStatusMessage(`Tersambung ke ${state.deviceName} (WebBluetooth).`);
+            setStatusMessage(`Tersambung ke ${state.deviceName} (Bluetooth BLE).`);
         } catch (err) {
             setErrorMessage(err instanceof Error ? err.message : 'Gagal menyambung Bluetooth.');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const handleConnectSerial = async () => {
+        setBusy(true);
+        setErrorMessage(null);
+        try {
+            const state = await connectSerialPrinter(9600);
+            setStatusMessage(`Tersambung ke ${state.deviceName} (COM Serial).`);
+        } catch (err) {
+            setErrorMessage(err instanceof Error ? err.message : 'Gagal menyambung COM Serial.');
         } finally {
             setBusy(false);
         }
@@ -258,20 +273,32 @@ export function ReceiptPreviewModal({
                                     type="button"
                                     disabled={busy || !caps.webUsb}
                                     onClick={() => void handleConnectUsb()}
-                                    className="flex h-9 items-center justify-center gap-1.5 rounded-xl border border-border bg-card text-[11px] font-semibold text-foreground hover:bg-surface-subtle disabled:opacity-45"
+                                    className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-border bg-card text-[11px] font-semibold text-foreground hover:bg-surface-subtle disabled:opacity-45"
                                 >
-                                    <Usb className="h-3.5 w-3.5 text-primary" />
+                                    <Usb className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
                                     <span>WebUSB</span>
                                 </button>
                                 <button
                                     type="button"
                                     disabled={busy || !caps.webBluetooth}
                                     onClick={() => void handleConnectBle()}
-                                    className="flex h-9 items-center justify-center gap-1.5 rounded-xl border border-border bg-card text-[11px] font-semibold text-foreground hover:bg-surface-subtle disabled:opacity-45"
+                                    className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-border bg-card text-[11px] font-semibold text-foreground hover:bg-surface-subtle disabled:opacity-45"
                                 >
-                                    <Bluetooth className="h-3.5 w-3.5 text-primary" />
+                                    <Bluetooth className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
                                     <span>Bluetooth</span>
                                 </button>
+                                {caps.webSerial && (
+                                    <button
+                                        type="button"
+                                        disabled={busy}
+                                        onClick={() => void handleConnectSerial()}
+                                        title="Untuk printer Bluetooth Classic (SPP) atau USB-Serial di Windows tanpa perlu driver POS-58"
+                                        className="col-span-2 flex h-10 items-center justify-center gap-1.5 rounded-xl border border-primary/30 bg-primary/8 text-[11px] font-semibold text-primary hover:bg-primary/15 disabled:opacity-45"
+                                    >
+                                        <Cable className="h-3.5 w-3.5" aria-hidden="true" />
+                                        <span>COM / Serial (Bluetooth Windows)</span>
+                                    </button>
+                                )}
                             </div>
                         </div>
 
