@@ -178,9 +178,13 @@ export function subscribePrinter(
     };
 }
 
-function clearPreviousConnections(): void {
+async function clearPreviousConnections(): Promise<void> {
     if (activeUsbDevice?.opened) {
-        void activeUsbDevice.close().catch(() => {});
+        try {
+            await activeUsbDevice.close();
+        } catch {
+            // ignore
+        }
     }
     if (activeBleDevice?.gatt?.connected) {
         try {
@@ -190,7 +194,11 @@ function clearPreviousConnections(): void {
         }
     }
     if (activeSerialPort) {
-        void activeSerialPort.close().catch(() => {});
+        try {
+            await activeSerialPort.close();
+        } catch {
+            // ignore
+        }
     }
     activeUsbDevice = null;
     activeBleDevice = null;
@@ -222,6 +230,7 @@ export async function connectUsbPrinter(): Promise<PrinterConnectionState> {
     }
 
     try {
+        await clearPreviousConnections();
         await device.open();
         if (!device.configuration) {
             await device.selectConfiguration(1);
@@ -266,7 +275,6 @@ export async function connectUsbPrinter(): Promise<PrinterConnectionState> {
             }
         }
 
-        clearPreviousConnections();
         activeUsbDevice = device;
         activeUsbEndpoint = outEndpoint;
 
@@ -358,7 +366,7 @@ export async function connectBluetoothPrinter(): Promise<PrinterConnectionState>
             );
         }
 
-        clearPreviousConnections();
+        await clearPreviousConnections();
         activeBleDevice = device;
         activeBleCharacteristic = writable;
 
@@ -404,20 +412,31 @@ export async function connectSerialPrinter(
         throw err;
     }
 
+    // Close any previously open connection BEFORE opening the newly chosen COM port
+    await clearPreviousConnections();
+
     try {
         await port.open({ baudRate });
     } catch (err) {
         const raw = err instanceof Error ? err.message : String(err);
-        if (/already open/i.test(raw)) {
-            // Port is already open, continue cleanly
-        } else {
+        if (!/already open/i.test(raw)) {
             throw new Error(
-                `Gagal membuka port COM Serial (${raw}). Pastikan printer menyala dan pilih port Bluetooth COM Outgoing yang benar.`,
+                `Gagal membuka port COM Serial (${raw}). Pastikan printer H58 menyala dan pilih port Bluetooth COM Outgoing yang benar.`,
             );
         }
     }
 
-    clearPreviousConnections();
+    if (!port.writable) {
+        try {
+            await port.close();
+        } catch {
+            // ignore
+        }
+        throw new Error(
+            'Port COM yang dipilih tidak bisa menerima data tulis (kemungkinan port Bluetooth Incoming). Klik COM / Serial lagi lalu pilih port COM yang satunya.',
+        );
+    }
+
     activeSerialPort = port;
 
     currentState = {
@@ -430,7 +449,7 @@ export async function connectSerialPrinter(
 }
 
 export async function disconnectPrinter(): Promise<void> {
-    clearPreviousConnections();
+    await clearPreviousConnections();
     currentState = {
         connected: false,
         transport: 'none',
@@ -460,7 +479,19 @@ export async function sendEscPosBytes(bytes: Uint8Array): Promise<void> {
         return;
     }
 
-    if (currentState.transport === 'webserial' && activeSerialPort?.writable) {
+    if (currentState.transport === 'webserial' && activeSerialPort) {
+        if (!activeSerialPort.writable) {
+            try {
+                await activeSerialPort.open({ baudRate: 9600 });
+            } catch {
+                // ignore if already open
+            }
+        }
+        if (!activeSerialPort.writable) {
+            throw new Error(
+                'Stream tulis COM Serial tertutup. Klik tombol COM / Serial untuk menyambung ulang ke port Outgoing.',
+            );
+        }
         const writer = activeSerialPort.writable.getWriter();
         try {
             const chunkSize = 256;
